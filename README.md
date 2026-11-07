@@ -17,7 +17,7 @@ Longer write-up: [Built to survive the machine it runs on](docs/blog.html).
 
 | Command | Purpose |
 | --- | --- |
-| `ccx` | Start or reattach to a named tmux session running Claude Code, memory capped where the platform allows it. `-a <account>` runs it under a separate, persistent login; `-r` resumes the previous conversation instead of starting a blank one. |
+| `ccx` | Start or reattach to a named tmux session running Claude Code, memory capped where the platform allows it. `-a <account>` runs it under a separate, persistent login; `-r` resumes the previous conversation instead of starting a blank one. A name whose tmux session is gone picks up the conversation it last ran on its own (`--fresh` for a blank one). |
 | `ccx -c <session-id>` | Continue one specific Claude Code conversation by id: finds its directory and account automatically, or jumps to its tmux pane if it is already running. |
 | `ccx ls` | List Claude sessions with memory used per session. |
 | `ccx resumable` | List Claude Code conversations you can resume, across every account, newest first - flags which ones already have a live process attached. |
@@ -167,6 +167,24 @@ asks before creating it, so a typo in `-a` cannot leave a new, empty account beh
 `--new-account` to create one without the question (required when not interactive).
 
 ### Resuming after a reboot
+
+`ccx <name> -a <account>` does this on its own. ccx remembers which conversation each session
+name (and account) last ran, in `~/.cache/claude-vps-guard/ccx-names.tsv`: a new session is started
+with `claude --session-id <uuid>`, so the id is known from the first second, and every `ccx` call
+also records the conversations live in tmux at that moment, which catches `/clear` and `/resume`
+inside a session. When the name has no tmux session any more, ccx resumes the newest remembered
+conversation that still exists on disk, in the directory and under the account it ran in. With
+`-a` only that account's conversations count. One already open in another tmux pane is attached
+instead of started twice.
+
+```sh
+ccx work -a acme          # session gone? resumes what "work" last ran under acme
+ccx work -a acme --fresh  # a blank conversation instead
+```
+
+`CCX_AUTO_RESUME=0` turns it off. Nothing remembered, or the conversation file is gone: a blank
+conversation, as before. The rest of this section covers conversations from before the registry
+existed, or picking another one than the last.
 
 A reboot kills every tmux session, but Claude Code's own conversation history on disk survives it.
 `ccx <name> -r` rebuilds the same session, memory cap and account as usual, but hands Claude Code

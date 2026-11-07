@@ -9,7 +9,11 @@
 #   ccx <name>                -> session <name>   (several names = several parallel sessions)
 #   ccx <name> -a <account>   -> session <name>, logged in as <account>
 #                                 (asks before creating an account that does not
-#                                 exist yet; --new-account skips the question)
+#                                 exist yet; --new-account skips the question).
+#                                 No tmux session <name> any more? The conversation
+#                                 that name last ran is resumed instead of starting
+#                                 blank (see "Auto-resume" below).
+#   ccx <name> --fresh        -> session <name> with a new, blank conversation
 #   ccx <name> -r             -> session <name>, running 'claude --resume'
 #   ccx -c <session-id>       -> new session, auto-named and pointed at the
 #                                 right directory and account, continuing
@@ -68,6 +72,18 @@
 # conversation. An explicit name ('ccx <name> -c <id>') always reattaches to
 # an existing tmux session of that name first, same as -r and -a.
 #
+# Auto-resume: ccx remembers which Claude Code conversation each session name
+# (and account) last ran, in ~/.cache/claude-vps-guard/ccx-names.tsv. A new
+# session is started with 'claude --session-id <uuid>' so the id is known at
+# once, and every ccx call also records the conversations that are live in
+# tmux right now (which catches /clear and /resume inside a session). When
+# 'ccx <name> [-a <account>]' finds no tmux session of that name, it resumes
+# the newest remembered conversation for that name - under that account if
+# -a is given - in the directory it ran in. Nothing remembered, or the
+# conversation file is gone: a blank conversation as before. Already running
+# in another tmux pane: jumps there. --fresh/-f, or CCX_AUTO_RESUME=0, turns
+# it off. The saved session lists ('ccx save', snapshots) are read too.
+#
 # Environment: CLAUDE_MEMORY_MAX (per-session cap, default 3G on Linux),
 #              CLAUDE_TMUX_SESSION (default session name),
 #              CLAUDE_ACCOUNT (default account), CLAUDE_ACCOUNTS_DIR
@@ -85,7 +101,7 @@ set -u
 
 # Bumped together with the CHANGELOG on every release, so an installed copy can say
 # which version it is ('ccx --version'); 'git describe' only works inside a clone.
-CCX_VERSION="1.6.1"
+CCX_VERSION="1.7.0"
 
 self="${BASH_SOURCE[0]}"
 while [ -L "$self" ]; do
@@ -231,6 +247,7 @@ DRY_RUN_UP=""
 MANIFEST_FROM=""
 NO_WARN="${CCX_NO_WARN:-}"
 NEW_ACCOUNT=""
+FRESH=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -V|--version)
@@ -273,6 +290,10 @@ while [ $# -gt 0 ]; do
             ;;
         --new-account)
             NEW_ACCOUNT=1
+            shift
+            ;;
+        -f|--fresh)
+            FRESH=1
             shift
             ;;
         --from)
@@ -444,6 +465,82 @@ all_live_claude_sessions() {
     done
 }
 
+# --- name registry: which conversation each session name last ran ------------
+# Newest first: name<TAB>account<TAB>cwd<TAB>session id<TAB>epoch,
+# the same columns as the saved session list, so both can be searched alike.
+REGISTRY="$GUARD_STATE_DIR/ccx-names.tsv"
+
+# Account label of a Claude Code config dir: "-" for the default one.
+account_of_dir() {
+    case "${1%/}" in
+        ""|"$HOME/.claude") echo "-" ;;
+        *) basename "${1%/}" ;;
+    esac
+}
+
+registry_put() { # name, account, cwd, session id
+    local tmp
+    [ -n "$1" ] && [ -n "$4" ] || return 0
+    mkdir -p "$GUARD_STATE_DIR" 2>/dev/null || return 0
+    tmp="$REGISTRY.tmp.$$"
+    {
+        printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$(date +%s)"
+        # Older conversations of the same name stay (ten per name and account),
+        # so a blank session that never got a message does not hide the one before.
+        if [ -f "$REGISTRY" ]; then
+            awk -F'\t' -v n="$1" -v a="$2" -v s="$4" \
+                '$1 == n && $2 == a { if ($4 == s || ++k >= 10) next } { print }' "$REGISTRY"
+        fi
+    } > "$tmp" && mv "$tmp" "$REGISTRY" || rm -f "$tmp"
+}
+
+# Record every conversation that is live inside a tmux pane right now, under
+# the name of its tmux session. Reads Claude Code's own lock files
+# ('sessions/<pid>.json', whose "tmux" field is 'session:@win.%pane').
+registry_refresh() {
+    local base f pid sid tm name cwd acct
+    for base in "$HOME/.claude" "$CLAUDE_ACCOUNTS_DIR"/*; do
+        [ -d "$base/sessions" ] || continue
+        acct="$(account_of_dir "$base")"
+        for f in "$base"/sessions/*.json; do
+            [ -e "$f" ] || continue
+            tm="$(json_str "$f" tmux)"; [ -n "$tm" ] || continue
+            pid="$(json_num "$f" pid)"; [ -n "$pid" ] && pid_alive "$pid" || continue
+            sid="$(json_str "$f" sessionId)"; [ -n "$sid" ] || continue
+            name="${tm%%:*}"; cwd="$(json_str "$f" cwd)"
+            [ -f "$REGISTRY" ] && awk -F'\t' -v n="$name" -v a="$acct" -v s="$sid" \
+                '$1 == n && $2 == a && $4 == s { f = 1 } END { exit !f }' "$REGISTRY" && continue
+            registry_put "$name" "$acct" "$cwd" "$sid"
+        done
+    done
+}
+
+# Remembered conversations for name $1 (account $2, empty = any), newest
+# first, as 'account<TAB>cwd<TAB>session id'. The registry first, then the
+# saved session lists and their snapshots.
+registry_lookup() {
+    local f files=("$REGISTRY" "$GUARD_STATE_DIR/ccx-sessions.tsv" "$GUARD_STATE_DIR/ccx-sessions.tsv.prev")
+    for f in "$GUARD_STATE_DIR"/snapshots/ccx-sessions.*.tsv; do [ -e "$f" ] && files+=("$f"); done
+    for f in "${files[@]}"; do [ -f "$f" ] && cat "$f"; done \
+      | awk -F'\t' -v n="$1" -v a="$2" -v OFS='\t' \
+            '$1 == n && (a == "" || $2 == a) && $4 != "" && $4 != "-" { print $5 + 0, $2, $3, $4 }' \
+      | sort -t "$TAB" -k1,1rn | cut -f2- | awk -F'\t' '!seen[$1 FS $3]++'
+}
+
+# Conversation file of session id $2 under account $1, if it still exists.
+conversation_file() {
+    local cfg f
+    if [ "$1" = "-" ]; then cfg="$HOME/.claude"; else cfg="$CLAUDE_ACCOUNTS_DIR/$1"; fi
+    for f in "$cfg"/projects/*/"$2".jsonl; do [ -f "$f" ] && { echo "$f"; return 0; }; done
+    return 1
+}
+
+new_uuid() {
+    if command -v uuidgen >/dev/null 2>&1; then uuidgen | tr 'A-Z' 'a-z'
+    elif [ -r /proc/sys/kernel/random/uuid ]; then cat /proc/sys/kernel/random/uuid
+    fi
+}
+
 if [ "$SESSION" = "resumable" ]; then
     LIMIT="${EXTRA_ARG:-30}"
     LIVE_SESSIONS="$(all_live_claude_sessions)"
@@ -613,6 +710,7 @@ CCX_SELF="$GUARD_BIN_DIR/$(basename "$self")"
 
 cmd_save() {
     mkdir -p "$GUARD_STATE_DIR"
+    registry_refresh
     local live sock names name acct cwd sid seen="" rows="" tmp
     live="$(all_live_claude_sessions)"
     for sock in "$CCX_SOCKET" "$LEGACY_SOCKET"; do
@@ -784,11 +882,47 @@ case "$SESSION" in
         ;;
 esac
 
+# Auto-resume: 'ccx <name>' with no tmux session of that name picks up the
+# conversation that name last ran (see the header). Resolved here completely,
+# so the slow scan of every conversation in the -c branch is skipped.
+registry_refresh
+AUTO_RESUMED=""
+FOUND_CWD=""
+if [ -z "$CONTINUE_ID" ] && [ -z "$RESUME" ] && [ -z "$FRESH" ] && [ "${CCX_AUTO_RESUME:-1}" != 0 ]; then
+    _name="${SESSION:-${CLAUDE_TMUX_SESSION:-claude}}"
+    _want=""; [ -n "$ACCOUNT_EXPLICIT" ] && _want="$ACCOUNT"
+    if ! session_socket "$_name" >/dev/null; then
+        _live="$(all_live_claude_sessions)"
+        while IFS="$TAB" read -r _acct _cwd _sid; do
+            [ -n "$_sid" ] || continue
+            _file="$(conversation_file "$_acct" "$_sid")" || continue
+            _hit="$(grep -m1 "^$_sid$TAB" <<<"$_live")"
+            if [ -n "$_hit" ]; then
+                _target="$(cut -d "$TAB" -f5 <<<"$_hit")"
+                if [ -n "$_target" ] && "${TMUX_CMD[@]}" has-session -t "$_target" 2>/dev/null; then
+                    echo "ccx: '$_name' last ran conversation ${_sid:0:8}…, which is open in tmux '${_target%%:*}' - attaching there." >&2
+                    exec "${TMUX_CMD[@]}" attach -t "$_target"
+                fi
+                echo "ccx: conversation ${_sid:0:8}… of '$_name' is already running outside tmux (pid $(cut -d "$TAB" -f4 <<<"$_hit")); starting a new one." >&2
+                break
+            fi
+            _jcwd="$(session_cwd "$_file")"
+            if [ -n "$_jcwd" ] && [ -d "$_jcwd" ]; then FOUND_CWD="$_jcwd"; else FOUND_CWD="$_cwd"; fi
+            CONTINUE_ID="$_sid"; AUTO_RESUMED=1; SESSION="$_name"
+            if [ -z "$ACCOUNT_EXPLICIT" ]; then
+                if [ "$_acct" = "-" ]; then ACCOUNT=""; unset CLAUDE_CONFIG_DIR
+                else ACCOUNT="$_acct"; CLAUDE_CONFIG_DIR="$CLAUDE_ACCOUNTS_DIR/$_acct"; fi
+            fi
+            echo "ccx: resuming the conversation '$_name' last ran (${_sid:0:8}…, $(epoch_to_human "$(file_mtime_epoch "$_file")"), account $_acct). A blank one instead: ccx $_name --fresh" >&2
+            break
+        done < <(registry_lookup "$_name" "$_want")
+    fi
+fi
+
 # 'ccx -c <session-id>': resolve which directory and account that id belongs
 # to, or - if it is already running somewhere - jump straight to its tmux
 # pane instead of starting a duplicate conversation.
-FOUND_CWD=""
-if [ -n "$CONTINUE_ID" ]; then
+if [ -n "$CONTINUE_ID" ] && [ -z "$AUTO_RESUMED" ]; then
     live="$(all_live_claude_sessions | grep -m1 "^$CONTINUE_ID$TAB")"
     if [ -n "$live" ]; then
         pid="$(cut -d "$TAB" -f4 <<<"$live")"
@@ -895,6 +1029,14 @@ fi
 RESUME_ARG=""
 [ -n "$RESUME" ] && RESUME_ARG=" --resume"
 [ -n "$CONTINUE_ID" ] && RESUME_ARG=" --resume '$CONTINUE_ID'"
+# A blank conversation gets its id from us, so the name registry knows it from
+# the first second (auto-resume). '-r' opens a picker, whose choice is only
+# learnt from the lock file by a later registry_refresh.
+RECORD_ID="$CONTINUE_ID"
+if [ -z "$RESUME_ARG" ]; then
+    RECORD_ID="$(new_uuid)"
+    [ -n "$RECORD_ID" ] && RESUME_ARG=" --session-id '$RECORD_ID'"
+fi
 
 # '-c' resolved a directory the target conversation actually ran in; hand it
 # to 'tmux new-session -c' so the pane starts there regardless of where this
@@ -918,6 +1060,7 @@ else
     "${TMUX_CMD[@]}" "${HISTORY_PRE[@]}" \; new-session "${NEW_SESSION_ARGS[@]}" \
         "exec env -u CLAUDE_CONFIG_DIR '$GUARD_BIN_DIR/claude-guarded'$RESUME_ARG" >/dev/null || exit 1
 fi
+registry_put "$SESSION" "$(account_of_dir "${CLAUDE_CONFIG_DIR:-}")" "${FOUND_CWD:-$PWD}" "$RECORD_ID"
 # Machine and session name as window title, so Ghostty windows and tabs can be
 # told apart, and the machine first in the status bar, so a session reached over
 # ssh is never mistaken for a local one. Scrolling for the session's later panes.

@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-11-07
+
+### Added
+
+- Auto-resume. `ccx <name> -a <account>` with no tmux session of that name resumes the
+  conversation that name last ran under that account, in its directory, instead of starting a
+  blank one (without `-a`, under whichever account it ran). ccx keeps a registry,
+  `ccx-names.tsv` in the state directory: a new session gets its id up front through
+  `claude --session-id <uuid>`, and every `ccx` call also records the conversations live in tmux
+  right now, from Claude Code's lock files, so `/clear` and `/resume` inside a session are
+  followed. The ten newest ids per name and account are kept, so a blank session that never got a
+  message does not hide the one before it. A conversation already open in another tmux pane is
+  attached; a missing conversation file gives a blank one. The saved session lists and snapshots
+  are searched too. `--fresh`/`-f` or `CCX_AUTO_RESUME=0` turns it off.
+- `tests/test_ccx_autoresume.sh`, on a real tmux with throwaway sockets and a fake `claude`.
+
 ## [1.6.1] - 2026-10-24
 
 ### Fixed
@@ -274,5 +290,6 @@ First tagged release. Everything below was developed between 2026-07-18 and
 [1.4.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.3.0...v1.4.0
 [1.5.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.4.0...v1.5.0
 [1.6.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.5.0...v1.6.0
-[Unreleased]: https://github.com/bolstad/claude-vps-guard/compare/v1.6.1...HEAD
+[Unreleased]: https://github.com/bolstad/claude-vps-guard/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.6.1...v1.7.0
 [1.6.1]: https://github.com/bolstad/claude-vps-guard/compare/v1.6.0...v1.6.1
