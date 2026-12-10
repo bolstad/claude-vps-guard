@@ -388,7 +388,11 @@ own `~/.tmux.conf` should decide. The larger history applies to panes created af
 [Herdr Core](https://herdr.dev) (`hc`) instead of on ccx's tmux server, so the Herdr apps, the iOS
 app among them, can watch and take it over. `-a`, auto-resume, `--fresh`, `-r` and `-c` work as
 with tmux, and a live hc terminal of that name is attached instead of starting another (from a
-script, or ssh without a terminal, ccx prints the `hc attach` line instead). The account and `PATH`
+script, or ssh without a terminal, ccx prints the `hc attach` line instead). Once attached, Herdr Core
+shows nothing of its own, so ccx first says that the session runs there and which key detaches it.
+Herdr Core's detach key is `ctrl+\`, which a Swedish or other non-US Mac keyboard cannot type; set
+another in `~/.config/herdr-core/config.toml`, for example `detach_key = "ctrl+q"` (only ctrl chords
+are accepted, and `ctrl+_` is Claude Code's undo). The account and `PATH`
 are handed to the terminal explicitly, because it starts from the Herdr Core server's environment.
 
 hc names allow only `a-z 0-9 - _`, at most 32 characters, so `Work.Site` becomes `work-site` and

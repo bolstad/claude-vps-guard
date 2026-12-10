@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-10
+
+### Changed
+
+- `ccx --hc` in a terminal says that the session runs in Herdr Core and which key detaches it
+  (read from `detach_key` in Herdr Core's `config.toml`, default `ctrl+\`), since Herdr Core shows
+  nothing of its own once attached. After a detach it says the session is still running and how to
+  get back in. `CCX_HC_PAUSE=0` skips the one-second pause after the first line.
+
 ## [1.8.0] - 2026-12-10
 
 ### Added

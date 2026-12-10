@@ -84,6 +84,21 @@ check "no hc: error" "$(cat "$tmp/stderr")" "needs Herdr Core" ""
 reset; run up --hc
 check "up --hc: refused" "$(cat "$tmp/stderr")" "works on tmux sessions only" ""
 
+# 10. In a terminal: says it is Herdr Core and names the detach key from hc's
+#     config, attaches, and after a detach says the session still runs.
+reset
+mkdir -p "$H/.config/herdr-core"
+printf 'detach_key = "ctrl+q"\n' > "$H/.config/herdr-core/config.toml"
+line="cd $(printf %q "$tmp/work") && env -u TMUX -u CLAUDE_CONFIG_DIR -u CLAUDE_ACCOUNT -u CCX_BACKEND -u XDG_CONFIG_HOME HOME=$(printf %q "$H") CLAUDE_GUARD_CONFIG=/nonexistent CCX_NO_WARN=1 CCX_HC_PAUSE=0 CLAUDE_ACCOUNTS_DIR=$(printf %q "$H/.claude-accounts") bash $(printf %q "$here/bin/ccx") tty --hc --fresh"
+if script -q /dev/null true </dev/null >/dev/null 2>&1; then
+    out="$(script -q /dev/null bash -c "$line" </dev/null 2>&1)"          # BSD/macOS
+else
+    out="$(script -qec "bash -c $(printf %q "$line")" /dev/null </dev/null 2>&1)"   # util-linux
+fi
+check "tty: names Herdr Core and the detach key" "$out" "runs in Herdr Core, not tmux. Detach (Claude keeps running): ctrl+q" ""
+check "tty: attached" "$(cat "$LOG")" "ATTACH tty" ""
+check "tty: after detach, says it still runs" "$out" "detached from 'tty', still running" ""
+
 echo
 [ "$fails" -eq 0 ] && echo "all ok" || echo "$fails failed"
 exit "$fails"
