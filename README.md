@@ -396,9 +396,14 @@ are accepted, and `ctrl+_` is Claude Code's undo). The account and `PATH`
 are handed to the terminal explicitly, because it starts from the Herdr Core server's environment.
 
 hc names allow only `a-z 0-9 - _`, at most 32 characters, so `Work.Site` becomes `work-site` and
-ccx says so. `ccx ls`, `save`, `up` and `doctor` read tmux and do not see hc sessions; use `hc ls`.
-`/clear` and `/resume` inside an hc session are not followed by auto-resume, which then picks up
-the conversation the session started with.
+ccx says so. `ccx save` lists hc sessions too, with a sixth column `hc`, and `ccx up` attaches to
+them (hc cannot tell whether a window already shows one, so a tab is always opened) or, after a
+crash or restart, recreates them in Herdr Core with their conversation. `/clear` and `/resume`
+inside an hc session are followed like in tmux: Claude Code's lock file carries its pid, which is
+the program of the hc terminal. `ccx -c <id>` and auto-resume attach to the hc terminal when the
+conversation already runs there. `ccx ls` and `ccx doctor` read tmux only; use `hc ls`. ccx asks
+Herdr Core only when a core is already running (a `herdr-core hold` process), so neither a ccx call
+nor the minute save job ever starts one.
 
 On macOS, start the Herdr Core server locally (`hc server start` in a terminal on the machine),
 not over ssh: a server started over ssh cannot reach the login keychain, and Claude Code then

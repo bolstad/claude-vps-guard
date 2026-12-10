@@ -6,20 +6,27 @@
 set -u
 here="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+trap '[ -n "${bg:-}" ] && { kill "$bg"; wait "$bg"; } 2>/dev/null; rm -rf "$tmp"' EXIT
 fails=0
 H="$tmp/home"; LOG="$tmp/hc.log"; LIVE="$tmp/live"
 mkdir -p "$H/.local/bin" "$H/.claude-accounts/acme" "$tmp/work" "$LIVE"
 
-# Fake hc: 'get' answers live for names in $LIVE, 'run' logs its argv and
-# marks the name live, 'attach' logs.
+# Fake hc: a live terminal is a file $LIVE/<name> holding '<address> <pid>'.
+# 'get' answers by name or address, 'ls' lists them, 'run' logs its argv and
+# makes the name live, 'attach' logs.
 cat > "$H/.local/bin/hc" <<EOF
 #!/usr/bin/env bash
+find_t() { for f in "$LIVE"/*; do [ -e "\$f" ] || continue; read -r a p < "\$f"
+    if [ "\$(basename "\$f")" = "\$1" ] || [ "\$a" = "\$1" ]; then echo "\$(basename "\$f") \$a \$p"; return 0; fi; done; return 1; }
 case "\$1" in
-    get) [ -e "$LIVE/\$2" ] && { echo '{"name":"'"\$2"'","state":"live"}'; exit 0; }
+    get) if t="\$(find_t "\$2")"; then set -- \$t
+             echo '{"address":"'"\$2"'","name":"'"\$1"'","state":"live","pid":'"\${3:-0}"'}'; exit 0; fi
          echo '{"error":{"kind":"not_found"}}'; exit 3 ;;
+    ls)  out=""; for f in "$LIVE"/*; do [ -e "\$f" ] || continue; read -r a p < "\$f"
+             out="\$out\${out:+,}{\"address\":\"\$a\",\"agent\":\"claude-code\",\"name\":\"\$(basename "\$f")\",\"state\":\"live\",\"status\":{\"app\":\"claude-code\"}}"; done
+         echo "{\"machines\":[{\"name\":\"other\",\"state\":\"connected\"}],\"terminals\":[\$out]}" ;;
     run) echo "RUN \$*" >> "$LOG"
-         while [ \$# -gt 0 ]; do [ "\$1" = --name ] && touch "$LIVE/\$2"; shift; done ;;
+         while [ \$# -gt 0 ]; do [ "\$1" = --name ] && echo "t9 0" > "$LIVE/\$2"; shift; done ;;
     attach) echo "ATTACH \$2" >> "$LOG" ;;
 esac
 EOF
@@ -27,7 +34,7 @@ chmod +x "$H/.local/bin/hc"
 
 ccx() {
     ( cd "$tmp/work" && env -u TMUX -u CLAUDE_CONFIG_DIR -u CLAUDE_ACCOUNT -u CCX_BACKEND HOME="$H" \
-        CLAUDE_GUARD_CONFIG=/nonexistent CCX_NO_WARN=1 CLAUDE_ACCOUNTS_DIR="$H/.claude-accounts" \
+        CLAUDE_GUARD_CONFIG=/nonexistent CCX_NO_WARN=1 CLAUDE_ACCOUNTS_DIR="$H/.claude-accounts" CCX_HC_CORE_CHECK=0 \
         CCX_TMUX_SOCKET="ccxhctest$$" CCX_LEGACY_SOCKET="ccxhctestl$$" \
         "$@" bash "$here/bin/ccx" "${ARGS[@]}" 2>>"$tmp/stderr" )
 }
@@ -98,6 +105,50 @@ fi
 check "tty: names Herdr Core and the detach key" "$out" "runs in Herdr Core, not tmux. Detach (Claude keeps running): ctrl+q" ""
 check "tty: attached" "$(cat "$LOG")" "ATTACH tty" ""
 check "tty: after detach, says it still runs" "$out" "detached from 'tty', still running" ""
+
+# 11-15 need tmux for 'ccx save'/'up' (they read tmux too).
+if command -v tmux >/dev/null 2>&1; then
+    # 11. A conversation live in an hc terminal (switched there with /clear or
+    #     /resume) is learnt from Claude Code's lock file by its pid, and
+    #     'ccx save' lists the session with the backend 'hc'.
+    reset
+    sleep 60 & bg=$!
+    echo "t7 $bg" > "$LIVE/proj2"
+    mkdir -p "$H/.claude-accounts/acme/sessions" "$H/.claude-accounts/acme/projects/p"
+    printf '{"pid":%s,"sessionId":"newsid-1111","cwd":"%s","status":"idle"}\n' "$bg" "$tmp/work" > "$H/.claude-accounts/acme/sessions/$bg.json"
+    printf '{"type":"user","cwd":"%s","sessionId":"newsid-1111"}\n' "$tmp/work" > "$H/.claude-accounts/acme/projects/p/newsid-1111.jsonl"
+    run save
+    check "registry: follows the hc session's conversation" "$(cat "$H/.cache/claude-vps-guard/ccx-names.tsv")" "proj2	acme	$tmp/work	newsid-1111" ""
+    manifest="$H/.cache/claude-vps-guard/ccx-sessions.tsv"
+    check "save: hc session listed with backend hc" "$(cat "$manifest")" "proj2	acme	$tmp/work	newsid-1111	" ""
+    check "save: backend column" "$(grep '^proj2' "$manifest" | cut -f6)" "hc" ""
+    cp "$manifest" "$tmp/frozen.tsv"
+
+    # 12. ccx up: a live hc session is attached through ccx --hc.
+    out="$(ARGS=(up -n --from "$tmp/frozen.tsv"); ccx 2>&1)"
+    check "up: live hc session attached" "$out" "proj2  (attaching, Herdr Core)" ""
+    check "up: through ccx --hc" "$out" "'proj2' --hc" ""
+
+    # 13. ccx up: a gone hc session is recreated there with its conversation.
+    rm -f "$LIVE/proj2"
+    out="$(ARGS=(up -n --from "$tmp/frozen.tsv"); ccx 2>&1)"
+    check "up: gone hc session recreated" "$out" "-a 'acme' -c 'newsid-1111' --hc" ""
+
+    # 14. ccx -c <id> with that conversation live in hc: attach, never a second one.
+    echo "t7 $bg" > "$LIVE/proj2"; : > "$LOG"; : > "$tmp/stderr"
+    run -c newsid-1111
+    check "-c: live in hc, attaches there" "$(cat "$tmp/stderr")" "hc attach proj2" ""
+    check "-c: nothing started" "$(cat "$LOG")" "" "RUN"
+
+    # 15. Auto-resume of another name whose conversation runs in hc: attach there.
+    printf 'other\tacme\t%s\tnewsid-1111\t%s\n' "$tmp/work" "$(date +%s)" >> "$H/.cache/claude-vps-guard/ccx-names.tsv"
+    : > "$LOG"; : > "$tmp/stderr"
+    run other -a acme
+    check "auto-resume: conversation in hc, attaches there" "$(cat "$tmp/stderr")" "runs in Herdr Core terminal 'proj2'" ""
+    check "auto-resume: nothing started" "$(cat "$LOG")" "" "RUN"
+else
+    echo "skip 11-15: no tmux"
+fi
 
 echo
 [ "$fails" -eq 0 ] && echo "all ok" || echo "$fails failed"

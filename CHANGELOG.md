@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-10
+
+### Added
+
+- `ccx save` lists Herdr Core sessions too, with a sixth column `hc`, and `ccx up` brings them back:
+  a live one is attached through `ccx <name> --hc`, a gone one (crash, restart) is recreated in
+  Herdr Core with `-c <id> --hc`.
+- The name registry follows `/clear` and `/resume` inside Herdr Core sessions. Claude Code's lock
+  file has no tmux field there, so it is matched by pid to the program of an hc terminal.
+- `ccx -c <id>` and auto-resume attach to the Herdr Core terminal when the conversation already
+  runs there, instead of refusing or starting a second one.
+
+### Changed
+
+- ccx asks Herdr Core only when a core is already running (a `herdr-core hold` process), so neither
+  a ccx call nor the minute save job ever starts one as a side effect.
+
 ## [1.8.1] - 2026-12-10
 
 ### Changed
