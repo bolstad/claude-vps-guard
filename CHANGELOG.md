@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-10
+
+### Added
+
+- `ccx <name> --hc` (or `CCX_BACKEND=hc`) runs the session as a terminal in Herdr Core (`hc`)
+  instead of tmux, so the Herdr apps (iOS among them) can follow and take it over. Account,
+  auto-resume, `--fresh`, `-r` and `-c` work as with tmux; a live hc terminal of that name is
+  attached instead of starting another. The account and `PATH` are handed to the terminal
+  explicitly, since it starts from the core's environment. Names are rewritten to what hc allows
+  (`a-z 0-9 - _`, at most 32). `ccx ls`, `save`, `up` and `doctor` stay tmux-only, and the
+  tmux-only commands refuse `--hc`.
+- `tests/test_ccx_hc.sh`, with a fake `hc`.
+
 ## [1.7.0] - 2026-11-07
 
 ### Added

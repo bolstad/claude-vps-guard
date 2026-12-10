@@ -15,7 +15,9 @@
 #                                 blank (see "Auto-resume" below).
 #   ccx <name> --fresh        -> session <name> with a new, blank conversation
 #   ccx <name> -r             -> session <name>, running 'claude --resume'
-#   ccx -c <session-id>       -> new session, auto-named and pointed at the
+#   ccx <name> --hc [-a ...]  -> the same, but in a Herdr Core terminal instead of
+#                                 tmux (see "Herdr Core" below)
+#   ccx -c <session-id>      -> new session, auto-named and pointed at the
 #                                 right directory and account, continuing
 #                                 that one conversation ('ccx resumable'
 #                                 lists ids). Already active? Jumps straight
@@ -84,6 +86,16 @@
 # in another tmux pane: jumps there. --fresh/-f, or CCX_AUTO_RESUME=0, turns
 # it off. The saved session lists ('ccx save', snapshots) are read too.
 #
+# Herdr Core: --hc (or CCX_BACKEND=hc) starts the session as a terminal in
+# Herdr Core ('hc', https://herdr.dev) instead of tmux, so the Herdr apps
+# (iOS among them) can watch and take it over. Account, auto-resume, --fresh,
+# -r and -c work as above; a live hc terminal of that name is attached
+# instead of starting another. hc names allow only a-z 0-9 - _ (at most 32),
+# so other characters become '-' and capitals become small. Not covered by
+# 'ccx ls', 'save', 'up' or 'doctor' (they read tmux): use 'hc ls'. /clear
+# and /resume inside an hc session are not followed by auto-resume, which
+# then picks up the conversation the session started with.
+#
 # Environment: CLAUDE_MEMORY_MAX (per-session cap, default 3G on Linux),
 #              CLAUDE_TMUX_SESSION (default session name),
 #              CLAUDE_ACCOUNT (default account), CLAUDE_ACCOUNTS_DIR
@@ -101,7 +113,7 @@ set -u
 
 # Bumped together with the CHANGELOG on every release, so an installed copy can say
 # which version it is ('ccx --version'); 'git describe' only works inside a clone.
-CCX_VERSION="1.7.0"
+CCX_VERSION="1.8.0"
 
 self="${BASH_SOURCE[0]}"
 while [ -L "$self" ]; do
@@ -214,6 +226,30 @@ session_socket() {
     return 1
 }
 
+# --- Herdr Core (--hc) ---------------------------------------------------------
+HC_BIN="${CCX_HC_BIN:-hc}"
+
+# hc terminal names: 1-32 of a-z 0-9 - _. Capitals become small, anything
+# else '-'.
+hc_name() {
+    local n
+    n="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
+    n="${n//[^a-z0-9_-]/-}"
+    n="${n:0:32}"
+    printf '%s' "${n:-claude}"
+}
+
+# Is there a LIVE hc terminal called $1? A finished one keeps its name in
+# 'hc get' but does not count.
+hc_live() {
+    "$HC_BIN" get "$1" --json 2>/dev/null | grep -o '"state":"[a-z]*"' | head -1 | grep -q '"live"'
+}
+
+# Is a session called $1 running, in whichever backend this call uses?
+name_running() {
+    if [ -n "$HC_MODE" ]; then hc_live "$1"; else session_socket "$1" >/dev/null; fi
+}
+
 # Can the tmux server (and so every session it starts) READ directory $2?
 # Measures the server, not this shell. It has to be a read: macOS lets stat
 # (ls -d) through even without access, opendir it does not.
@@ -248,8 +284,14 @@ MANIFEST_FROM=""
 NO_WARN="${CCX_NO_WARN:-}"
 NEW_ACCOUNT=""
 FRESH=""
+HC_MODE=""
+[ "${CCX_BACKEND:-tmux}" = hc ] && HC_MODE=1
 while [ $# -gt 0 ]; do
     case "$1" in
+        --hc)
+            HC_MODE=1
+            shift
+            ;;
         -V|--version)
             echo "ccx $CCX_VERSION (claude-vps-guard)"
             exit 0
@@ -567,7 +609,24 @@ if [ "$SESSION" = "resumable" ]; then
     exit 0
 fi
 
-command -v tmux >/dev/null 2>&1 || { echo "tmux is not installed" >&2; exit 1; }
+if [ -n "$HC_MODE" ]; then
+    case "$SESSION" in
+        save|up|open|doctor|snapshots|_attach)
+            echo "ccx: 'ccx $SESSION' works on tmux sessions only; for Herdr Core use 'hc ls'." >&2; exit 1 ;;
+    esac
+    command -v "$HC_BIN" >/dev/null 2>&1 || {
+        echo "ccx: --hc needs Herdr Core ('hc'), which is not installed here." >&2
+        echo "     See https://herdr.dev (the installer puts hc in ~/.local/bin)." >&2
+        exit 1
+    }
+    if [ -n "$SESSION" ]; then
+        _hcn="$(hc_name "$SESSION")"
+        [ "$_hcn" = "$SESSION" ] || echo "ccx: Herdr Core names allow a-z 0-9 - _ only; using '$_hcn'." >&2
+        SESSION="$_hcn"
+    fi
+else
+    command -v tmux >/dev/null 2>&1 || { echo "tmux is not installed" >&2; exit 1; }
+fi
 
 # --- recovery: save the session list, open everything in one sweep ----------------
 #
@@ -890,8 +949,9 @@ AUTO_RESUMED=""
 FOUND_CWD=""
 if [ -z "$CONTINUE_ID" ] && [ -z "$RESUME" ] && [ -z "$FRESH" ] && [ "${CCX_AUTO_RESUME:-1}" != 0 ]; then
     _name="${SESSION:-${CLAUDE_TMUX_SESSION:-claude}}"
+    [ -n "$HC_MODE" ] && _name="$(hc_name "$_name")"
     _want=""; [ -n "$ACCOUNT_EXPLICIT" ] && _want="$ACCOUNT"
-    if ! session_socket "$_name" >/dev/null; then
+    if ! name_running "$_name"; then
         _live="$(all_live_claude_sessions)"
         while IFS="$TAB" read -r _acct _cwd _sid; do
             [ -n "$_sid" ] || continue
@@ -968,9 +1028,10 @@ if [ -n "$CONTINUE_ID" ] && [ -z "$AUTO_RESUMED" ]; then
         base_name="$(basename "$FOUND_CWD")"
         base_name="${base_name//[^A-Za-z0-9_-]/-}"
         [ -n "$base_name" ] || base_name="claude"
+        [ -n "$HC_MODE" ] && base_name="$(hc_name "${base_name:0:28}")"
         SESSION="$base_name"
         n=2
-        while "${TMUX_CMD[@]}" has-session -t "$SESSION" 2>/dev/null; do
+        while if [ -n "$HC_MODE" ]; then hc_live "$SESSION"; else "${TMUX_CMD[@]}" has-session -t "$SESSION" 2>/dev/null; fi; do
             SESSION="${base_name}-${n}"
             n=$(( n + 1 ))
         done
@@ -978,6 +1039,7 @@ if [ -n "$CONTINUE_ID" ] && [ -z "$AUTO_RESUMED" ]; then
 fi
 
 SESSION="${SESSION:-${CLAUDE_TMUX_SESSION:-claude}}"
+[ -n "$HC_MODE" ] && SESSION="$(hc_name "$SESSION")"
 
 if [ -n "$ACCOUNT" ]; then
     # CLAUDE_ACCOUNTS_DIR comes from common.sh (config file / env / default).
@@ -990,6 +1052,43 @@ if [ -n "$ACCOUNT" ]; then
         : "${CLAUDE_CONFIG_DIR:=$CLAUDE_ACCOUNTS_DIR/$ACCOUNT}"
     fi
     export CLAUDE_CONFIG_DIR
+fi
+
+if [ -n "$HC_MODE" ]; then
+    # Attach only from a terminal; called from a script (or ssh without -t),
+    # say how to get there instead.
+    hc_attach_or_say() {
+        if [ -t 0 ] && [ -t 1 ]; then exec "$HC_BIN" attach "$SESSION"; fi
+        echo "ccx: '$SESSION' runs in Herdr Core. Attach with: hc attach $SESSION" >&2
+        exit 0
+    }
+    hc_live "$SESSION" && hc_attach_or_say
+    if [ -n "$ACCOUNT" ]; then
+        confirm_new_account
+        mkdir -p "$CLAUDE_CONFIG_DIR"
+    fi
+    HC_CLAUDE=("$GUARD_BIN_DIR/claude-guarded")
+    RECORD_ID="$CONTINUE_ID"
+    if [ -n "$CONTINUE_ID" ]; then HC_CLAUDE+=(--resume "$CONTINUE_ID")
+    elif [ -n "$RESUME" ]; then HC_CLAUDE+=(--resume)
+    else
+        RECORD_ID="$(new_uuid)"
+        [ -n "$RECORD_ID" ] && HC_CLAUDE+=(--session-id "$RECORD_ID")
+    fi
+    # The terminal starts from the core's environment, not this shell's, so
+    # the account (or its absence) and PATH are handed over explicitly.
+    if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
+        HC_ENV=(env "PATH=$PATH" "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR")
+    else
+        HC_ENV=(env -u CLAUDE_CONFIG_DIR "PATH=$PATH")
+    fi
+    "$HC_BIN" run --bg --name "$SESSION" --cwd "${FOUND_CWD:-$PWD}" \
+        -- "${HC_ENV[@]}" "${HC_CLAUDE[@]}" >/dev/null || {
+        echo "ccx: Herdr Core could not start '$SESSION' (is its server running? hc server status)" >&2
+        exit 1
+    }
+    registry_put "$SESSION" "$(account_of_dir "${CLAUDE_CONFIG_DIR:-}")" "${FOUND_CWD:-$PWD}" "$RECORD_ID"
+    hc_attach_or_say
 fi
 
 if existing_sock="$(session_socket "$SESSION")"; then

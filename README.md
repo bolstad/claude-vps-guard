@@ -19,6 +19,7 @@ Longer write-up: [Built to survive the machine it runs on](docs/blog.html).
 | --- | --- |
 | `ccx` | Start or reattach to a named tmux session running Claude Code, memory capped where the platform allows it. `-a <account>` runs it under a separate, persistent login; `-r` resumes the previous conversation instead of starting a blank one. A name whose tmux session is gone picks up the conversation it last ran on its own (`--fresh` for a blank one). |
 | `ccx -c <session-id>` | Continue one specific Claude Code conversation by id: finds its directory and account automatically, or jumps to its tmux pane if it is already running. |
+| `ccx <name> --hc` | The same session, account and auto-resume, but as a terminal in [Herdr Core](https://herdr.dev) instead of tmux, so the Herdr apps (iOS among them) can follow and take it over. |
 | `ccx ls` | List Claude sessions with memory used per session. |
 | `ccx resumable` | List Claude Code conversations you can resume, across every account, newest first - flags which ones already have a live process attached. |
 | `ccx up` | macOS + Ghostty: reopen every session in one sweep, one tab per session. Attaches to the ones still alive in tmux and recreates the lost ones with `claude --resume`. |
@@ -380,6 +381,26 @@ leaves it); when Claude Code runs in alternate screen (`"tui": "fullscreen"`), o
 (macOS) or Shift (most Linux terminals) to select in the terminal as before. `CCX_TMUX_SCROLL=off`
 leaves the mouse and key bindings alone and `CCX_TMUX_HISTORY=0` the history limit, for when your
 own `~/.tmux.conf` should decide. The larger history applies to panes created after it is set.
+
+### Herdr Core instead of tmux
+
+`ccx <name> --hc` (or `CCX_BACKEND=hc` for every call) starts the session as a terminal in
+[Herdr Core](https://herdr.dev) (`hc`) instead of on ccx's tmux server, so the Herdr apps, the iOS
+app among them, can watch and take it over. `-a`, auto-resume, `--fresh`, `-r` and `-c` work as
+with tmux, and a live hc terminal of that name is attached instead of starting another (from a
+script, or ssh without a terminal, ccx prints the `hc attach` line instead). The account and `PATH`
+are handed to the terminal explicitly, because it starts from the Herdr Core server's environment.
+
+hc names allow only `a-z 0-9 - _`, at most 32 characters, so `Work.Site` becomes `work-site` and
+ccx says so. `ccx ls`, `save`, `up` and `doctor` read tmux and do not see hc sessions; use `hc ls`.
+`/clear` and `/resume` inside an hc session are not followed by auto-resume, which then picks up
+the conversation the session started with.
+
+On macOS, start the Herdr Core server locally (`hc server start` in a terminal on the machine),
+not over ssh: a server started over ssh cannot reach the login keychain, and Claude Code then
+starts logged out. Herdr Core keeps its state in `~/.local/state/herdr-core`; if that is on an
+external volume, launchd refuses the service (exit 78) and the server only lives as long as the
+terminal that started it.
 
 ## Configuration
 
