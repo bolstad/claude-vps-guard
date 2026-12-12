@@ -398,7 +398,8 @@ are handed to the terminal explicitly, because it starts from the Herdr Core ser
 The Herdr app only shows terminals that belong to one of its spaces, so a new session is put in the
 app's first space, in a tab of its own. `CCX_HC_SPACE` picks another space by name or id, and
 `CCX_HC_SPACE=none` leaves the session out of the app (`hc ls` still lists it). Closing the tab,
-pane or space in the app ends the session; detach instead. Without the app or any space, nothing
+pane or space in the app ends the session; detach instead. A session started from inside another hc
+terminal is independent of it (`--no-parent`) and keeps running when that terminal ends. Without the app or any space, nothing
 changes.
 
 hc names allow only `a-z 0-9 - _`, at most 32 characters, so `Work.Site` becomes `work-site` and

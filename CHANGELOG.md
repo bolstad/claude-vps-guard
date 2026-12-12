@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-12-12
+
+### Fixed
+
+- `ccx <name> --hc` from inside another Herdr Core terminal no longer makes the new session a child
+  of that terminal, which ended the session when the parent's program ended.
+
 ## [1.10.0] - 2026-12-12
 
 ### Added

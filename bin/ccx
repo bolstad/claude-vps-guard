@@ -117,7 +117,7 @@ set -u
 
 # Bumped together with the CHANGELOG on every release, so an installed copy can say
 # which version it is ('ccx --version'); 'git describe' only works inside a clone.
-CCX_VERSION="1.10.0"
+CCX_VERSION="1.10.1"
 
 self="${BASH_SOURCE[0]}"
 while [ -L "$self" ]; do
@@ -1224,7 +1224,9 @@ if [ -n "$HC_MODE" ]; then
     HC_LABEL=()
     HC_SPACE_ID="$(hc_space)"
     [ -n "$HC_SPACE_ID" ] && HC_LABEL=(--label "herdr.space=$HC_SPACE_ID")
-    "$HC_BIN" run --bg --name "$SESSION" --cwd "${FOUND_CWD:-$PWD}" \
+    # --no-parent: started from inside another hc terminal it would otherwise
+    # be that terminal's child, and end when the parent's program ends.
+    "$HC_BIN" run --bg --no-parent --name "$SESSION" --cwd "${FOUND_CWD:-$PWD}" \
         ${HC_LABEL[@]+"${HC_LABEL[@]}"} -- "${HC_ENV[@]}" "${HC_CLAUDE[@]}" >/dev/null || {
         echo "ccx: Herdr Core could not start '$SESSION' (is its server running? hc server status)" >&2
         exit 1

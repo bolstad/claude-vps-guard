@@ -50,7 +50,8 @@ check() { # name, output, must-contain, must-not-contain
 # 1. New name: started in hc with the account, a --session-id, and recorded.
 reset; run proj -a acme --hc
 out="$(cat "$LOG")"
-check "new: hc run with name and cwd" "$out" "RUN run --bg --name proj --cwd $tmp/work -- env PATH=" ""
+check "new: hc run with name and cwd" "$out" "RUN run --bg --no-parent --name proj --cwd $tmp/work -- env PATH=" ""
+check "new: not a child of the terminal ccx runs in" "${out%% -- *} " " --no-parent " ""
 check "new: account handed over" "$out" "CLAUDE_CONFIG_DIR=$H/.claude-accounts/acme $here/bin/claude-guarded --session-id " "--resume"
 id="$(sed -n 's/.*--session-id \([0-9a-f-]*\).*/\1/p' <<<"$out")"
 check "new: recorded in the registry" "$(cat "$H/.cache/claude-vps-guard/ccx-names.tsv")" "proj	acme	$tmp/work	$id" ""
