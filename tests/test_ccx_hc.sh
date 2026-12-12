@@ -35,9 +35,8 @@ EOF
 cat > "$H/.local/bin/herdr-app" <<EOF
 #!/usr/bin/env bash
 # 'ls' answers like the app: tab tbNEW of space sp22bb holds terminal t1, and
-# a started session shows up in the tab its label names.
+# a started session (t9) shows up in the tab its label names, else in adopt:tb:t9.
 if [ "\$1" = ls ]; then
-    [ -e "$LIVE/shell1" ] || { echo '{"spaces":[]}'; exit 0; }
     cat <<X
 {
   "spaces": [
@@ -48,6 +47,7 @@ if [ "\$1" = ls ]; then
       "tabs": [
         {
           "id": "tb99",
+          "name": "1",
           "terminals": [
             {
               "terminal": "t12",
@@ -65,6 +65,7 @@ if [ "\$1" = ls ]; then
       "tabs": [
         {
           "id": "tbNEW",
+          "name": "\$(cat "$tmp/tabname" 2>/dev/null || echo 2)",
           "terminals": [
             {
               "terminal": "t1",
@@ -73,7 +74,21 @@ if [ "\$1" = ls ]; then
             }
 X
     grep -q 'herdr.tab=tbNEW' "$LOG" && [ ! -e "$tmp/never" ] && printf ',{\n"terminal": "t9",\n"pane": "pNEW"\n}\n'
-    echo ']}]}]}'
+    echo ']}'
+    grep -q 'herdr.space=' "$LOG" && ! grep -q 'herdr.tab=' "$LOG" && cat <<X
+        ,{
+          "id": "adopt:tb:t9",
+          "name": "\$(cat "$tmp/tabname" 2>/dev/null || echo 3)",
+          "terminals": [
+            {
+              "terminal": "t9",
+              "pane": "pOWN",
+              "name": "x"
+            }
+          ]
+        }
+X
+    echo ']}]}'
     exit 0
 fi
 echo "APP \$*" >> "$LOG"
@@ -87,7 +102,9 @@ ccx() {
         "$@" bash "$here/bin/ccx" "${ARGS[@]}" 2>>"$tmp/stderr" )
 }
 run() { ARGS=("$@"); ccx; }
-reset() { rm -f "$LIVE"/* "$LOG"; : > "$tmp/stderr"; }
+# ccx names the tab in the background: let that finish before the next case.
+settle() { while pgrep -f "$here/bin/ccx" >/dev/null; do sleep 0.1; done; }
+reset() { settle; rm -f "$LIVE"/* "$LOG"; : > "$tmp/stderr"; }
 check() { # name, output, must-contain, must-not-contain
     case "$2" in *"$3"*) ;; *) echo "FAIL $1: missing '$3' in '$2'"; fails=$((fails+1)); return;; esac
     if [ -n "$4" ]; then case "$2" in *"$4"*) echo "FAIL $1: contains '$4' in '$2'"; fails=$((fails+1)); return;; esac; fi
@@ -220,7 +237,24 @@ check "tab: session never shows up, shell kept" "$(cat "$LOG")" "herdr.tab=tbNEW
 reset; echo "t9 0" > "$LIVE/here5"; echo "RUN --name here5 --label herdr.space=x" > "$LOG"
 in_tab "" "here5 --hc" >/dev/null
 check "tab: a session already live is gone to" "$(cat "$LOG")" "APP do pane.focus" "pane.close"
-rm -f "$SPACES"
+
+# 19. The session's tab is named after it, unless the person named the tab.
+reset; in_tab "" "nam1 --hc --fresh" >/dev/null
+check "tab name: tab taken over" "$(cat "$LOG")" 'APP do tab.rename {"id":"tbNEW","name":"nam1"}' "tb99"
+check "tab name: before the shell closes" "$(grep APP "$LOG" | tail -1)" "pane.close" ""
+reset; in_tty HC_TERMINAL_ID=t1 "nam2 --hc --fresh" >/dev/null
+check "tab name: own tab, gone to" "$(cat "$LOG")" 'APP do tab.rename {"id":"adopt:tb:t9","name":"nam2"}' "tbNEW"
+reset; in_tty "" "nam3 --hc --fresh" >/dev/null; settle
+check "tab name: own tab, started outside the app" "$(cat "$LOG")" 'APP do tab.rename {"id":"adopt:tb:t9","name":"nam3"}' ""
+check "tab name: still attached there" "$(cat "$LOG")" "ATTACH nam3" ""
+reset; run nam4 --hc --fresh; settle
+check "tab name: started from a script" "$(cat "$LOG")" 'APP do tab.rename {"id":"adopt:tb:t9","name":"nam4"}' ""
+echo "My tab 2" > "$tmp/tabname"
+reset; in_tab "" "nam5 --hc --fresh" >/dev/null
+check "tab name: the person's own name is kept" "$(cat "$LOG")" "pane.close" "tab.rename"
+reset; in_tty HC_TERMINAL_ID=t1 "nam6 --hc --fresh" >/dev/null
+check "tab name: kept on its own tab too" "$(cat "$LOG")" "pane.focus" "tab.rename"
+rm -f "$tmp/tabname" "$SPACES"
 
 # 11-15 need tmux for 'ccx save'/'up' (they read tmux too).
 if command -v tmux >/dev/null 2>&1; then

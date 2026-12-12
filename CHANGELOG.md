@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-12
+
+### Added
+
+- `ccx <name> --hc` names the session's tab in the Herdr app after the session, also when it goes or
+  attaches to one that is already live. A tab you have named yourself keeps its name.
+
 ## [1.11.0] - 2026-12-12
 
 ### Changed

@@ -117,7 +117,7 @@ set -u
 
 # Bumped together with the CHANGELOG on every release, so an installed copy can say
 # which version it is ('ccx --version'); 'git describe' only works inside a clone.
-CCX_VERSION="1.11.0"
+CCX_VERSION="1.12.0"
 
 self="${BASH_SOURCE[0]}"
 while [ -L "$self" ]; do
@@ -313,15 +313,43 @@ hc_detach_key() {
     printf '%s' "${k:-ctrl+\\}"
 }
 
-# hc_panes: the app's panes as 'space<TAB>tab<TAB>pane<TAB>terminal' lines.
+# hc_panes: the app's panes as 'space<TAB>tab<TAB>pane<TAB>terminal<TAB>tab name'
+# lines. An unnamed tab's name is its number.
 hc_panes() {
     # An object's "id" comes before its members, so the last id seen when a
     # space's "folder" or a terminal turns up is that of the space or the tab.
     herdr-app ls 2>/dev/null | awk -F'"' -v OFS='\t' '
+        $2 == "name" && prev == "id" { name = $4 }
         $2 == "id" { id = $4 }
         $2 == "folder" { space = id }
         $2 == "terminal" { term = $4 }
-        $2 == "pane" && term != "" { print space, id, $4, term; term = "" }'
+        $2 == "pane" && term != "" { print space, id, $4, term, name; term = "" }
+        { prev = $2 }'
+}
+
+# hc_address <name>: the terminal's address, like t1k.
+hc_address() {
+    "$HC_BIN" get "$1" --json 2>/dev/null | grep -o '"address":"[^"]*"' | head -1 | cut -d'"' -f4
+}
+
+# hc_name_tab <name>: name the app tab the session is in after it, so tabs can
+# be told apart. A tab the person has named (anything but its number) is left
+# alone. The app makes the tab a moment after the session starts, so wait a bit.
+hc_name_tab() {
+    command -v herdr-app >/dev/null 2>&1 || return 0
+    local addr line i tab name
+    "$HC_BIN" get "$1" --json 2>/dev/null | grep -q '"herdr.space":"' || return 0
+    addr="$(hc_address "$1")"
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        line="$(hc_panes | awk -F'\t' -v t="$addr" '$4 == t { print; exit }')"
+        [ -n "$line" ] && break
+        sleep 0.3
+    done
+    tab="$(printf '%s' "$line" | cut -f2)"; name="$(printf '%s' "$line" | cut -f5)"
+    [ -n "$tab" ] || return 0
+    case "$name" in ''|*[!0-9]*) return 0 ;; esac
+    herdr-app do tab.rename "{\"id\":\"$tab\",\"name\":\"$1\"}" >/dev/null 2>&1
+    return 0
 }
 
 # hc_find_tab: may a new session take over the app tab ccx is run in? Only
@@ -348,10 +376,11 @@ EOF
 # it there, close the shell's pane (which ends ccx too).
 hc_take_tab() {
     local addr i
-    addr="$("$HC_BIN" get "$1" --json 2>/dev/null | grep -o '"address":"[^"]*"' | head -1 | cut -d'"' -f4)"
+    addr="$(hc_address "$1")"
     for i in 1 2 3 4 5 6 7 8 9 10; do
         if hc_panes | awk -F'\t' -v t="$addr" -v b="$HERE_TAB" '$4 == t && $2 == b { f = 1 } END { exit !f }'; then
             hc_live "$1" || break
+            hc_name_tab "$1"
             herdr-app do pane.focus "{\"terminal\":\"$addr\"}" >/dev/null 2>&1
             herdr-app do pane.close "{\"pane\":\"$HERE_PANE\"}" >/dev/null 2>&1
             exit 0
@@ -378,6 +407,7 @@ hc_show_tab() {
         herdr-app do pane.focus "{\"terminal\":\"$addr\"}" >/dev/null 2>&1 && break
         sleep 0.3
     done
+    hc_name_tab "$1"
     return 0
 }
 
@@ -389,6 +419,7 @@ hc_attach_or_say() {
     local n="$1" rc
     if [ -t 0 ] && [ -t 1 ]; then
         hc_show_tab "$n" && exit 0
+        ( trap '' HUP; hc_name_tab "$n" ) </dev/null >/dev/null 2>&1 &
         echo "ccx: '$n' runs in Herdr Core, not tmux. Detach (Claude keeps running): $(hc_detach_key)" >&2
         [ "${CCX_HC_PAUSE:-1}" = 0 ] || sleep 1
         "$HC_BIN" attach "$n"
@@ -398,6 +429,7 @@ hc_attach_or_say() {
         fi
         exit "$rc"
     fi
+    ( trap '' HUP; hc_name_tab "$n" ) </dev/null >/dev/null 2>&1 &
     echo "ccx: '$n' runs in Herdr Core. Attach with: hc attach $n" >&2
     exit 0
 }

@@ -402,7 +402,8 @@ pane or space in the app ends the session; detach instead. A session started fro
 terminal is independent of it (`--no-parent`) and keeps running when that terminal ends. Run in a
 tab of the app, a new session takes over that tab and its shell closes, so the tab closes too when
 Claude Code ends. If the shell has jobs running, or the session already has a tab of its own, the
-shell is kept and the app goes to the session's tab. Without the app or any space, nothing
+shell is kept and the app goes to the session's tab. The tab is named after the session, unless you
+have named it yourself. Without the app or any space, nothing
 changes.
 
 hc names allow only `a-z 0-9 - _`, at most 32 characters, so `Work.Site` becomes `work-site` and
