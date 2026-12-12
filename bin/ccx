@@ -117,7 +117,7 @@ set -u
 
 # Bumped together with the CHANGELOG on every release, so an installed copy can say
 # which version it is ('ccx --version'); 'git describe' only works inside a clone.
-CCX_VERSION="1.10.2"
+CCX_VERSION="1.11.0"
 
 self="${BASH_SOURCE[0]}"
 while [ -L "$self" ]; do
@@ -311,6 +311,53 @@ hc_detach_key() {
         "${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core/config.toml" 2>/dev/null | tail -1)"
     k="${k//\\\\/\\}"
     printf '%s' "${k:-ctrl+\\}"
+}
+
+# hc_panes: the app's panes as 'space<TAB>tab<TAB>pane<TAB>terminal' lines.
+hc_panes() {
+    # An object's "id" comes before its members, so the last id seen when a
+    # space's "folder" or a terminal turns up is that of the space or the tab.
+    herdr-app ls 2>/dev/null | awk -F'"' -v OFS='\t' '
+        $2 == "id" { id = $4 }
+        $2 == "folder" { space = id }
+        $2 == "terminal" { term = $4 }
+        $2 == "pane" && term != "" { print space, id, $4, term; term = "" }'
+}
+
+# hc_find_tab: may a new session take over the app tab ccx is run in? Only
+# when typed in an idle shell that is the tab's own program: not from inside
+# tmux, another program or a script, and not with jobs in that shell, which
+# closes. Sets HERE_SPACE, HERE_TAB and HERE_PANE.
+hc_find_tab() {
+    HERE_SPACE="" HERE_TAB="" HERE_PANE=""
+    [ -t 0 ] && [ -t 1 ] && [ -n "${HC_TERMINAL_ID:-}" ] && [ -z "${TMUX:-}" ] || return 1
+    [ -z "${CCX_HC_SPACE:-}" ] && command -v herdr-app >/dev/null 2>&1 || return 1
+    local pid found
+    pid="$("$HC_BIN" get "$HC_TERMINAL_ID" --json 2>/dev/null | grep -o '"pid":[0-9]*' | tail -1 | cut -d: -f2)"
+    [ "$pid" = "$PPID" ] || return 1
+    [ -z "$(pgrep -P "$PPID" 2>/dev/null | grep -vx "$$")" ] || return 1
+    found="$(hc_panes | awk -F'\t' -v t="$HC_TERMINAL_ID" '$4 == t { print; exit }')"
+    [ -n "$found" ] || return 1
+    IFS="$TAB" read -r HERE_SPACE HERE_TAB HERE_PANE _ <<EOF
+$found
+EOF
+    [ -n "$HERE_PANE" ]
+}
+
+# hc_take_tab <name>: the session was started in this tab. Once the app shows
+# it there, close the shell's pane (which ends ccx too).
+hc_take_tab() {
+    local addr i
+    addr="$("$HC_BIN" get "$1" --json 2>/dev/null | grep -o '"address":"[^"]*"' | head -1 | cut -d'"' -f4)"
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        if hc_panes | awk -F'\t' -v t="$addr" -v b="$HERE_TAB" '$4 == t && $2 == b { f = 1 } END { exit !f }'; then
+            hc_live "$1" || break
+            herdr-app do pane.focus "{\"terminal\":\"$addr\"}" >/dev/null 2>&1
+            herdr-app do pane.close "{\"pane\":\"$HERE_PANE\"}" >/dev/null 2>&1
+            exit 0
+        fi
+        sleep 0.3
+    done
 }
 
 # hc_show_tab <name>: called from inside an hc terminal, normally a tab in the
@@ -1244,8 +1291,12 @@ if [ -n "$HC_MODE" ]; then
         HC_ENV=(env -u CLAUDE_CONFIG_DIR "PATH=$PATH")
     fi
     HC_LABEL=()
-    HC_SPACE_ID="$(hc_space)"
-    [ -n "$HC_SPACE_ID" ] && HC_LABEL=(--label "herdr.space=$HC_SPACE_ID")
+    if hc_find_tab; then
+        HC_LABEL=(--label "herdr.space=$HERE_SPACE" --label "herdr.tab=$HERE_TAB")
+    else
+        HC_SPACE_ID="$(hc_space)"
+        [ -n "$HC_SPACE_ID" ] && HC_LABEL=(--label "herdr.space=$HC_SPACE_ID")
+    fi
     # --no-parent: started from inside another hc terminal it would otherwise
     # be that terminal's child, and end when the parent's program ends.
     "$HC_BIN" run --bg --no-parent --name "$SESSION" --cwd "${FOUND_CWD:-$PWD}" \
@@ -1254,6 +1305,7 @@ if [ -n "$HC_MODE" ]; then
         exit 1
     }
     registry_put "$SESSION" "$(account_of_dir "${CLAUDE_CONFIG_DIR:-}")" "${FOUND_CWD:-$PWD}" "$RECORD_ID"
+    [ -n "$HERE_PANE" ] && hc_take_tab "$SESSION"
     hc_attach_or_say "$SESSION"
 fi
 

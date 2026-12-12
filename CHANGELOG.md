@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-12
+
+### Changed
+
+- `ccx <name> --hc` typed in a tab of the Herdr app starts a new session in that tab, in place of
+  the shell, instead of in a tab of its own. The shell is kept, and the app goes to the session's
+  own tab as in 1.10.2, when the shell has jobs running, `CCX_HC_SPACE` is set, or the session is
+  already live.
+
 ## [1.10.2] - 2026-12-12
 
 ### Fixed

@@ -34,6 +34,48 @@ EOF
 # Fake Herdr app command line: logs what it is asked to do.
 cat > "$H/.local/bin/herdr-app" <<EOF
 #!/usr/bin/env bash
+# 'ls' answers like the app: tab tbNEW of space sp22bb holds terminal t1, and
+# a started session shows up in the tab its label names.
+if [ "\$1" = ls ]; then
+    [ -e "$LIVE/shell1" ] || { echo '{"spaces":[]}'; exit 0; }
+    cat <<X
+{
+  "spaces": [
+    { 
+      "id": "sp11aa",
+      "name": "main",
+      "folder": "/h",
+      "tabs": [
+        {
+          "id": "tb99",
+          "terminals": [
+            {
+              "terminal": "t12",
+              "pane": "pOTHER",
+              "name": "other"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sp22bb",
+      "name": "Other work",
+      "folder": "/h",
+      "tabs": [
+        {
+          "id": "tbNEW",
+          "terminals": [
+            {
+              "terminal": "t1",
+              "pane": "pSHELL",
+              "name": null
+            }
+X
+    grep -q 'herdr.tab=tbNEW' "$LOG" && [ ! -e "$tmp/never" ] && printf ',{\n"terminal": "t9",\n"pane": "pNEW"\n}\n'
+    echo ']}]}]}'
+    exit 0
+fi
 echo "APP \$*" >> "$LOG"
 EOF
 chmod +x "$H/.local/bin/hc" "$H/.local/bin/herdr-app"
@@ -156,6 +198,28 @@ reset; out="$(in_tty "HC_TERMINAL_ID=t1 TMUX=/x,1,0" "tab3 --hc --fresh")"
 check "in tmux with a leaked HC_TERMINAL_ID: attached" "$(cat "$LOG")" "ATTACH tab3" "APP"
 reset; out="$(in_tty "" "tab4 --hc --fresh")"
 check "outside the app: attached as before" "$(cat "$LOG")" "ATTACH tab4" "APP"
+
+# 18. A new session started from an idle shell in an app tab takes over that
+#     tab: started in it, then the shell's pane is closed.
+in_tab() { # code run in the shell before ccx, arguments
+    local l="${line/HOME=/HC_TERMINAL_ID=t1 HOME=}"; l="${l% tty --hc --fresh} $2"
+    l="echo t1 \$\$ > $(printf %q "$LIVE/shell1"); $1 $l; true"
+    if script -q /dev/null true </dev/null >/dev/null 2>&1; then script -q /dev/null bash -c "$l" </dev/null 2>&1
+    else script -qec "bash -c $(printf %q "$l")" /dev/null </dev/null 2>&1; fi
+}
+reset; in_tab "" "here1 --hc --fresh" >/dev/null
+check "tab: started in this tab and its space" "$(cat "$LOG")" "--label herdr.space=sp22bb --label herdr.tab=tbNEW -- env" "sp11aa"
+check "tab: the shell's pane is closed, nothing attached" "$(cat "$LOG")" 'APP do pane.close {"pane":"pSHELL"}' "ATTACH"
+reset; in_tab "sleep 5 & " "here2 --hc --fresh" >/dev/null
+check "tab: a shell with a job running is kept" "$(cat "$LOG")" "--label herdr.space=sp11aa -- env" "pane.close"
+check "tab: then the session gets its own tab" "$(cat "$LOG")" "APP do pane.focus" "ATTACH"
+reset; in_tab "export CCX_HC_SPACE=sp22bb; " "here3 --hc --fresh" >/dev/null
+check "tab: a chosen space is respected" "$(cat "$LOG")" "--label herdr.space=sp22bb -- env" "pane.close"
+reset; : > "$tmp/never"; in_tab "" "here4 --hc --fresh" >/dev/null; rm -f "$tmp/never"
+check "tab: session never shows up, shell kept" "$(cat "$LOG")" "herdr.tab=tbNEW" "pane.close"
+reset; echo "t9 0" > "$LIVE/here5"; echo "RUN --name here5 --label herdr.space=x" > "$LOG"
+in_tab "" "here5 --hc" >/dev/null
+check "tab: a session already live is gone to" "$(cat "$LOG")" "APP do pane.focus" "pane.close"
 rm -f "$SPACES"
 
 # 11-15 need tmux for 'ccx save'/'up' (they read tmux too).
