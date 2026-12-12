@@ -382,6 +382,19 @@ leaves it); when Claude Code runs in alternate screen (`"tui": "fullscreen"`), o
 leaves the mouse and key bindings alone and `CCX_TMUX_HISTORY=0` the history limit, for when your
 own `~/.tmux.conf` should decide. The larger history applies to panes created after it is set.
 
+### Starting a session behind a proxy
+
+`ccx <name> --proxy` adds the variables in `CCX_PROXY_ENV` to the new session's environment. Set it
+in `guard.conf`, as `NAME=value` pairs separated by spaces:
+
+```bash
+CCX_PROXY_ENV="HTTPS_PROXY=http://127.0.0.1:3128 HTTP_PROXY=http://127.0.0.1:3128"
+```
+
+It works in tmux and with `--hc`, and only when the session starts: one that already runs is attached
+unchanged, and ccx says so. `ccx up` recreates sessions without it. If `CCX_PROXY_ENV` is not set,
+nothing is started.
+
 ### Herdr Core instead of tmux
 
 `ccx <name> --hc` (or `CCX_BACKEND=hc` for every call) starts the session as a terminal in

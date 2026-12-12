@@ -24,7 +24,7 @@ GUARD_LOG="$GUARD_LOG_DIR/memwatch.log"
 GUARD_TUNABLES="INTERVAL FLOOR_MB CRIT_MB PROC_HARD_MB SWAP_FLOOR_MB
 NOTIFY_COOLDOWN DRY_RUN MAX_TICKS KEEP_LOG_BYTES CLAUDE_MEMORY_MAX CLAUDE_BIN
 GUARD_USER CAND_RE NOTIFY_CMD CLAUDE_ACCOUNTS_DIR CCX_HOST_LABEL CCX_HOST_COLOR
-CCX_ACCOUNT_COLORS CCX_TMUX_SCROLL CCX_TMUX_HISTORY"
+CCX_ACCOUNT_COLORS CCX_TMUX_SCROLL CCX_TMUX_HISTORY CCX_PROXY_ENV"
 
 if [ -r "$GUARD_CONFIG" ]; then
     _guard_from_env=""
@@ -67,6 +67,9 @@ CCX_ACCOUNT_COLORS="${CCX_ACCOUNT_COLORS:-}"
 # lines (0 leaves history-limit alone).
 CCX_TMUX_SCROLL="${CCX_TMUX_SCROLL:-on}"
 CCX_TMUX_HISTORY="${CCX_TMUX_HISTORY:-50000}"
+# What 'ccx --proxy' adds to a new session's environment: NAME=value pairs
+# separated by spaces. Empty: --proxy is refused.
+CCX_PROXY_ENV="${CCX_PROXY_ENV:-}"
 
 # Which processes may be paused. Infrastructure (sshd, tmux, bash, the watchdog
 # itself) deliberately does not match, so it can never be frozen.

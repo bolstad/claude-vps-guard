@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-12
+
+### Added
+
+- `ccx <name> --proxy` starts the session with the variables in `CCX_PROXY_ENV` (`guard.conf`) in
+  its environment, for example `HTTPS_PROXY`, in tmux and with `--hc`. Without `CCX_PROXY_ENV` it is
+  refused instead of starting a session that bypasses the proxy. A session that is already running
+  is attached unchanged, and ccx says so.
+
 ## [1.12.1] - 2026-12-12
 
 ### Fixed

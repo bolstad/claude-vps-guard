@@ -306,6 +306,21 @@ else
     echo "skip 11-15: no tmux"
 fi
 
+# --proxy hands the variables over, and never starts a session without them.
+P="X_PROXY=http://127.0.0.1:1 Y_PROXY=http://h:2/*"
+reset; ARGS=(px1 --hc --fresh --proxy -a acme); ccx CCX_PROXY_ENV="$P"
+check "proxy: handed over" "$(cat "$LOG")" "CLAUDE_CONFIG_DIR=$H/.claude-accounts/acme $P $here/bin/claude-guarded" ""
+reset; ARGS=(px2 --hc --fresh); ccx CCX_PROXY_ENV="$P"
+check "proxy: not without the flag" "$(cat "$LOG")" "--name px2 " "X_PROXY"
+reset; run px3 --hc --fresh --proxy
+check "proxy: refused when not configured" "$(cat "$tmp/stderr")" "needs CCX_PROXY_ENV" ""
+check "proxy: nothing started" "$(cat "$LOG" 2>/dev/null)" "" "RUN"
+reset; ARGS=(px4 --hc --fresh --proxy); ccx CCX_PROXY_ENV="-S evil"
+check "proxy: not NAME=value is refused" "$(cat "$tmp/stderr")" "is not NAME=value" ""
+check "proxy: nothing started either" "$(cat "$LOG" 2>/dev/null)" "" "RUN"
+reset; echo "t9 0" > "$LIVE/px5"; ARGS=(px5 --hc --proxy); ccx CCX_PROXY_ENV="$P"
+check "proxy: live session, says it changes nothing" "$(cat "$tmp/stderr")" "already running, so --proxy changes nothing" ""
+
 echo
 [ "$fails" -eq 0 ] && echo "all ok" || echo "$fails failed"
 exit "$fails"

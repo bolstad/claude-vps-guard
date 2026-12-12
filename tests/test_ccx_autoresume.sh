@@ -18,6 +18,7 @@ mkdir -p "$H/.local/bin" "$H/.claude-accounts/acme" "$H/.claude-accounts/other" 
 cat > "$tmp/claude" <<EOF
 #!/usr/bin/env bash
 echo "\$(basename "\${CLAUDE_CONFIG_DIR:--}") \$PWD \$*" >> "$LOG"
+[ -z "\${X_PROXY:-}" ] || echo "\$X_PROXY" > "$tmp/proxy"
 sleep 30
 EOF
 # tmux wrapper (ccx puts ~/.local/bin first): everything goes to the real tmux
@@ -97,5 +98,11 @@ check "unused blank id skipped: older conversation resumed" "$(last_run)" "acme 
 # 9. Without -a the remembered account is used.
 reset; ccx proj
 check "no -a: remembered account" "$(last_run)" "acme $tmp/work --resume $id" ""
+
+# 10. --proxy: CCX_PROXY_ENV reaches Claude Code in tmux, quoted.
+reset; CCX_PROXY_ENV="X_PROXY=http://h:1/\$HOME'\"" ccx prox -a acme --proxy; last_run >/dev/null
+check "--proxy: variable handed over as it is" "$(cat "$tmp/proxy" 2>/dev/null)" "http://h:1/\$HOME'\"" ""
+rm -f "$tmp/proxy"; reset; CCX_PROXY_ENV="X_PROXY=1" ccx noprox -a acme; last_run >/dev/null
+check "no --proxy: not handed over" "$(cat "$tmp/proxy" 2>/dev/null)" "" "1"
 
 [ "$fails" -eq 0 ] && echo "all ok" || { echo "$fails failed"; sed 's/^/stderr: /' "$tmp/stderr"; exit 1; }

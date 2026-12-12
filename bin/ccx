@@ -17,6 +17,8 @@
 #   ccx <name> -r             -> session <name>, running 'claude --resume'
 #   ccx <name> --hc [-a ...]  -> the same, but in a Herdr Core terminal instead of
 #                                 tmux (see "Herdr Core" below)
+#   ccx <name> --proxy        -> the same, behind the proxy set in guard.conf
+#                                 (see "--proxy" below)
 #   ccx -c <session-id>      -> new session, auto-named and pointed at the
 #                                 right directory and account, continuing
 #                                 that one conversation ('ccx resumable'
@@ -100,6 +102,11 @@
 # (CCX_HC_SPACE=<name or id> picks another, 'none' leaves it out). Closing its
 # tab, pane or space in the app ends the session.
 #
+# --proxy: start the session with the variables in CCX_PROXY_ENV (guard.conf) in
+# its environment, e.g. HTTPS_PROXY. Works with and without --hc, and only when
+# the session is started: one that already runs keeps what it has, and
+# 'ccx up' recreates sessions without it.
+#
 # Environment: CLAUDE_MEMORY_MAX (per-session cap, default 3G on Linux),
 #              CLAUDE_TMUX_SESSION (default session name),
 #              CLAUDE_ACCOUNT (default account), CLAUDE_ACCOUNTS_DIR
@@ -117,7 +124,7 @@ set -u
 
 # Bumped together with the CHANGELOG on every release, so an installed copy can say
 # which version it is ('ccx --version'); 'git describe' only works inside a clone.
-CCX_VERSION="1.12.1"
+CCX_VERSION="1.13.0"
 
 self="${BASH_SOURCE[0]}"
 while [ -L "$self" ]; do
@@ -469,12 +476,17 @@ MANIFEST_FROM=""
 NO_WARN="${CCX_NO_WARN:-}"
 NEW_ACCOUNT=""
 FRESH=""
+PROXY=""
 HC_MODE=""
 [ "${CCX_BACKEND:-tmux}" = hc ] && HC_MODE=1
 while [ $# -gt 0 ]; do
     case "$1" in
         --hc)
             HC_MODE=1
+            shift
+            ;;
+        --proxy)
+            PROXY=1
             shift
             ;;
         -V|--version)
@@ -1302,8 +1314,33 @@ if [ -n "$ACCOUNT" ]; then
     export CLAUDE_CONFIG_DIR
 fi
 
+# --proxy: the pairs to add, as arguments for 'env'. Refused rather than started
+# without them, so nobody believes a session goes through the proxy when it does not.
+PROXY_ENV=()
+if [ -n "$PROXY" ]; then
+    set -f
+    for _pair in $CCX_PROXY_ENV; do
+        if ! [[ "$_pair" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+            echo "ccx: CCX_PROXY_ENV: '$_pair' is not NAME=value. Nothing started." >&2; exit 2
+        fi
+        PROXY_ENV+=("$_pair")
+    done
+    set +f
+    if [ "${#PROXY_ENV[@]}" -eq 0 ]; then
+        echo "ccx: --proxy needs CCX_PROXY_ENV in $GUARD_CONFIG, for example" >&2
+        echo "     CCX_PROXY_ENV=\"HTTPS_PROXY=http://127.0.0.1:3128\". Nothing started." >&2
+        exit 2
+    fi
+fi
+proxy_too_late() {
+    [ -n "$PROXY" ] || return 0
+    echo "ccx: '$SESSION' is already running, so --proxy changes nothing. End it (/exit) and run ccx again." >&2
+    [ -t 2 ] && sleep "${CCX_HC_PAUSE:-2}"
+    return 0
+}
+
 if [ -n "$HC_MODE" ]; then
-    hc_live "$SESSION" && hc_attach_or_say "$SESSION"
+    hc_live "$SESSION" && { proxy_too_late; hc_attach_or_say "$SESSION"; }
     if [ -n "$ACCOUNT" ]; then
         confirm_new_account
         mkdir -p "$CLAUDE_CONFIG_DIR"
@@ -1323,6 +1360,7 @@ if [ -n "$HC_MODE" ]; then
     else
         HC_ENV=(env -u CLAUDE_CONFIG_DIR "PATH=$PATH")
     fi
+    HC_ENV+=(${PROXY_ENV[@]+"${PROXY_ENV[@]}"})
     HC_LABEL=()
     if hc_find_tab; then
         HC_LABEL=(--label "herdr.space=$HERE_SPACE" --label "herdr.tab=$HERE_TAB")
@@ -1343,6 +1381,7 @@ if [ -n "$HC_MODE" ]; then
 fi
 
 if existing_sock="$(session_socket "$SESSION")"; then
+    proxy_too_late
     if [ "$existing_sock" = default ]; then exec tmux attach -t "=$SESSION"; fi
     if [ "$existing_sock" = "$CCX_SOCKET" ]; then apply_host_label "$CCX_SOCKET"; apply_scroll "$CCX_SOCKET"; fi
     exec tmux -L "$existing_sock" attach -t "=$SESSION"
@@ -1402,13 +1441,16 @@ if [ "${CCX_TMUX_HISTORY:-0}" -gt 0 ] 2>/dev/null; then
     HISTORY_PRE=(set-option -g history-limit "$CCX_TMUX_HISTORY")
 fi
 
+PROXY_ARGS=""
+for _pair in ${PROXY_ENV[@]+"${PROXY_ENV[@]}"}; do PROXY_ARGS="$PROXY_ARGS $(sq "$_pair")"; done
+
 if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
     "${TMUX_CMD[@]}" "${HISTORY_PRE[@]}" \; new-session "${NEW_SESSION_ARGS[@]}" \
-        "exec env CLAUDE_CONFIG_DIR='$CLAUDE_CONFIG_DIR' '$GUARD_BIN_DIR/claude-guarded'$RESUME_ARG" >/dev/null || exit 1
+        "exec env$PROXY_ARGS CLAUDE_CONFIG_DIR='$CLAUDE_CONFIG_DIR' '$GUARD_BIN_DIR/claude-guarded'$RESUME_ARG" >/dev/null || exit 1
     "${TMUX_CMD[@]}" set-environment -t "$SESSION" CLAUDE_CONFIG_DIR "$CLAUDE_CONFIG_DIR"
 else
     "${TMUX_CMD[@]}" "${HISTORY_PRE[@]}" \; new-session "${NEW_SESSION_ARGS[@]}" \
-        "exec env -u CLAUDE_CONFIG_DIR '$GUARD_BIN_DIR/claude-guarded'$RESUME_ARG" >/dev/null || exit 1
+        "exec env -u CLAUDE_CONFIG_DIR$PROXY_ARGS '$GUARD_BIN_DIR/claude-guarded'$RESUME_ARG" >/dev/null || exit 1
 fi
 registry_put "$SESSION" "$(account_of_dir "${CLAUDE_CONFIG_DIR:-}")" "${FOUND_CWD:-$PWD}" "$RECORD_ID"
 # Machine and session name as window title, so Ghostty windows and tabs can be

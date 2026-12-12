@@ -77,6 +77,11 @@ CLAUDE_MEMORY_MAX=3G
 # CCX_TMUX_SCROLL=on
 # CCX_TMUX_HISTORY=50000
 
+# What 'ccx <name> --proxy' adds to the new session's environment, as NAME=value
+# pairs separated by spaces (no spaces in a value). Without it --proxy is refused.
+# Do not put passwords here: they show up in the process list.
+# CCX_PROXY_ENV="HTTPS_PROXY=http://127.0.0.1:3128 HTTP_PROXY=http://127.0.0.1:3128"
+
 # --- notifications -----------------------------------------------------------
 
 # Command receiving the subject as its argument and the body on stdin. Leave it
