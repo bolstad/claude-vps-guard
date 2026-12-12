@@ -395,6 +395,12 @@ another in `~/.config/herdr-core/config.toml`, for example `detach_key = "ctrl+q
 are accepted, and `ctrl+_` is Claude Code's undo). The account and `PATH`
 are handed to the terminal explicitly, because it starts from the Herdr Core server's environment.
 
+The Herdr app only shows terminals that belong to one of its spaces, so a new session is put in the
+app's first space, in a tab of its own. `CCX_HC_SPACE` picks another space by name or id, and
+`CCX_HC_SPACE=none` leaves the session out of the app (`hc ls` still lists it). Closing the tab,
+pane or space in the app ends the session; detach instead. Without the app or any space, nothing
+changes.
+
 hc names allow only `a-z 0-9 - _`, at most 32 characters, so `Work.Site` becomes `work-site` and
 ccx says so. `ccx save` lists hc sessions too, with a sixth column `hc`, and `ccx up` attaches to
 them (hc cannot tell whether a window already shows one, so a tab is always opened) or, after a

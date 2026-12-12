@@ -96,6 +96,9 @@
 # them there; /clear and /resume inside one are followed like in tmux, by
 # Claude Code's pid. 'ccx ls' and 'doctor' read tmux only: use 'hc ls'. ccx
 # only asks Herdr Core when a core is already running, so it never starts one.
+# A new hc session is put in the Herdr app's first space, so the app shows it
+# (CCX_HC_SPACE=<name or id> picks another, 'none' leaves it out). Closing its
+# tab, pane or space in the app ends the session.
 #
 # Environment: CLAUDE_MEMORY_MAX (per-session cap, default 3G on Linux),
 #              CLAUDE_TMUX_SESSION (default session name),
@@ -114,7 +117,7 @@ set -u
 
 # Bumped together with the CHANGELOG on every release, so an installed copy can say
 # which version it is ('ccx --version'); 'git describe' only works inside a clone.
-CCX_VERSION="1.9.0"
+CCX_VERSION="1.10.0"
 
 self="${BASH_SOURCE[0]}"
 while [ -L "$self" ]; do
@@ -279,6 +282,26 @@ hc_terminal_pids() {
 # Name of the hc terminal whose program has pid $1, if any.
 hc_name_of_pid() {
     hc_terminal_pids | awk -F'\t' -v p="$1" '$1 == p { print $2; exit }'
+}
+
+# Id of the Herdr app's space that new sessions go in. The app only shows
+# terminals that carry a space's label ('herdr.space=<id>'); without one a
+# session runs but is invisible there. The app keeps its layout as the document
+# 'herdr-app' in the core. CCX_HC_SPACE picks a space by name or id ('none': no
+# label), else the first is used. No app, no spaces or an older core: prints
+# nothing, and the session starts unlabelled as before.
+hc_space() {
+    local want="${CCX_HC_SPACE:-}" id=""
+    [ "$want" = none ] && return 0
+    # '"tabs"' follows the name in spaces only, not in the tabs inside them.
+    id="$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"doc.get","params":{"name":"herdr-app"}}' \
+      | "$HC_BIN" connect 2>/dev/null \
+      | grep -o '"id":"[^"]*","name":"[^"]*","tabs":' \
+      | awk -F'"' -v want="$want" 'want == "" || $4 == want || $8 == want { print $4; exit }')"
+    if [ -z "$id" ] && [ -n "$want" ]; then
+        echo "ccx: the Herdr app has no space '$want'; the session will not show there." >&2
+    fi
+    printf '%s' "$id"
 }
 
 # The detach key is hc's own setting (detach_key in its config.toml).
@@ -1198,8 +1221,11 @@ if [ -n "$HC_MODE" ]; then
     else
         HC_ENV=(env -u CLAUDE_CONFIG_DIR "PATH=$PATH")
     fi
+    HC_LABEL=()
+    HC_SPACE_ID="$(hc_space)"
+    [ -n "$HC_SPACE_ID" ] && HC_LABEL=(--label "herdr.space=$HC_SPACE_ID")
     "$HC_BIN" run --bg --name "$SESSION" --cwd "${FOUND_CWD:-$PWD}" \
-        -- "${HC_ENV[@]}" "${HC_CLAUDE[@]}" >/dev/null || {
+        ${HC_LABEL[@]+"${HC_LABEL[@]}"} -- "${HC_ENV[@]}" "${HC_CLAUDE[@]}" >/dev/null || {
         echo "ccx: Herdr Core could not start '$SESSION' (is its server running? hc server status)" >&2
         exit 1
     }

@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-12
+
+### Added
+
+- `ccx <name> --hc` puts a new session in the Herdr app's first space (`herdr.space` label), so the
+  app shows it in a tab of its own. Before, the session ran but the app hid it. `CCX_HC_SPACE`
+  picks another space by name or id, and `CCX_HC_SPACE=none` leaves the session out. Without the
+  app, spaces or a core that stores documents, sessions start unlabelled as before. Note that
+  closing the tab, pane or space in the app ends the session.
+
 ## [1.9.0] - 2026-12-10
 
 ### Added

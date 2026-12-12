@@ -8,7 +8,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d)"
 trap '[ -n "${bg:-}" ] && { kill "$bg"; wait "$bg"; } 2>/dev/null; rm -rf "$tmp"' EXIT
 fails=0
-H="$tmp/home"; LOG="$tmp/hc.log"; LIVE="$tmp/live"
+H="$tmp/home"; LOG="$tmp/hc.log"; LIVE="$tmp/live"; SPACES="$tmp/spaces"
 mkdir -p "$H/.local/bin" "$H/.claude-accounts/acme" "$tmp/work" "$LIVE"
 
 # Fake hc: a live terminal is a file $LIVE/<name> holding '<address> <pid>'.
@@ -28,6 +28,7 @@ case "\$1" in
     run) echo "RUN \$*" >> "$LOG"
          while [ \$# -gt 0 ]; do [ "\$1" = --name ] && echo "t9 0" > "$LIVE/\$2"; shift; done ;;
     attach) echo "ATTACH \$2" >> "$LOG" ;;
+    connect) cat >/dev/null; [ -e "$SPACES" ] && cat "$SPACES" ;;
 esac
 EOF
 chmod +x "$H/.local/bin/hc"
@@ -105,6 +106,30 @@ fi
 check "tty: names Herdr Core and the detach key" "$out" "runs in Herdr Core, not tmux. Detach (Claude keeps running): ctrl+q" ""
 check "tty: attached" "$(cat "$LOG")" "ATTACH tty" ""
 check "tty: after detach, says it still runs" "$out" "detached from 'tty', still running" ""
+
+# 16. The Herdr app only shows terminals labelled with one of its spaces, so a
+#     new session gets the first space's label. The ids of tabs are not spaces.
+spaces() { printf '{"id":1,"jsonrpc":"2.0","result":{"value":{"spaces":[%s]},"version":22}}\n' "$1" > "$SPACES"; }
+two='{"folder":"/h","id":"sp11aa","name":"main","tabs":[{"id":"tb99","name":"x"}]},{"folder":"/h","id":"sp22bb","name":"Other work","tabs":[]}'
+spaces "$two"
+reset; run sp1 --hc --fresh
+check "space: first space by default, before --" "$(cat "$LOG")" "--label herdr.space=sp11aa -- env" "sp22bb"
+reset; ARGS=(sp2 --hc --fresh); ccx CCX_HC_SPACE="Other work"
+check "space: chosen by name" "$(cat "$LOG")" "--label herdr.space=sp22bb -- env" "sp11aa"
+reset; ARGS=(sp3 --hc --fresh); ccx CCX_HC_SPACE=sp22bb
+check "space: chosen by id" "$(cat "$LOG")" "--label herdr.space=sp22bb -- env" "sp11aa"
+reset; ARGS=(sp4 --hc --fresh); ccx CCX_HC_SPACE=none
+check "space: none turns it off" "$(cat "$LOG")" "--name sp4 " "--label"
+reset; ARGS=(sp5 --hc --fresh); ccx CCX_HC_SPACE=missing
+check "space: unknown one still starts, unlabelled" "$(cat "$LOG")" "--name sp5 " "--label"
+check "space: unknown one is said" "$(cat "$tmp/stderr")" "no space 'missing'" ""
+spaces ''
+reset; run sp6 --hc --fresh
+check "space: app without spaces, no label" "$(cat "$LOG")" "--name sp6 " "--label"
+echo '{"id":1,"jsonrpc":"2.0","error":{"code":-32601,"message":"method not found"}}' > "$SPACES"
+reset; run sp7 --hc --fresh
+check "space: older core without documents, no label" "$(cat "$LOG")" "--name sp7 " "--label"
+rm -f "$SPACES"
 
 # 11-15 need tmux for 'ccx save'/'up' (they read tmux too).
 if command -v tmux >/dev/null 2>&1; then
