@@ -117,7 +117,7 @@ set -u
 
 # Bumped together with the CHANGELOG on every release, so an installed copy can say
 # which version it is ('ccx --version'); 'git describe' only works inside a clone.
-CCX_VERSION="1.12.0"
+CCX_VERSION="1.12.1"
 
 self="${BASH_SOURCE[0]}"
 while [ -L "$self" ]; do
@@ -244,9 +244,10 @@ hc_name() {
 }
 
 # Is there a LIVE hc terminal called $1? A finished one keeps its name in
-# 'hc get' but does not count.
+# 'hc get' but does not count. Sub-agents have a "state" too, listed before the
+# terminal's own, but only a terminal's can be "live".
 hc_live() {
-    "$HC_BIN" get "$1" --json 2>/dev/null | grep -o '"state":"[a-z]*"' | head -1 | grep -q '"live"'
+    "$HC_BIN" get "$1" --json 2>/dev/null | grep -q '"state":"live"'
 }
 
 # Is a session called $1 running, in whichever backend this call uses?

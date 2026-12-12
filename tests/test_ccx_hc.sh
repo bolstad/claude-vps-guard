@@ -20,7 +20,7 @@ find_t() { for f in "$LIVE"/*; do [ -e "\$f" ] || continue; read -r a p < "\$f"
     if [ "\$(basename "\$f")" = "\$1" ] || [ "\$a" = "\$1" ]; then echo "\$(basename "\$f") \$a \$p"; return 0; fi; done; return 1; }
 case "\$1" in
     get) if t="\$(find_t "\$2")"; then set -- \$t
-             echo '{"address":"'"\$2"'","name":"'"\$1"'","state":"live","pid":'"\${3:-0}"',"labels":{'"\$(grep -q -- "--name \$1 .*--label herdr.space=" "$LOG" 2>/dev/null && echo '"herdr.space":"sp11aa"')"'}}'; exit 0; fi
+             echo '{"address":"'"\$2"'","name":"'"\$1"'",'"\$(cat "$tmp/records" 2>/dev/null)"'"state":"live","pid":'"\${3:-0}"',"labels":{'"\$(grep -q -- "--name \$1 .*--label herdr.space=" "$LOG" 2>/dev/null && echo '"herdr.space":"sp11aa"')"'}}'; exit 0; fi
          echo '{"error":{"kind":"not_found"}}'; exit 3 ;;
     ls)  out=""; for f in "$LIVE"/*; do [ -e "\$f" ] || continue; read -r a p < "\$f"
              out="\$out\${out:+,}{\"address\":\"\$a\",\"agent\":\"claude-code\",\"name\":\"\$(basename "\$f")\",\"state\":\"live\",\"status\":{\"app\":\"claude-code\"}}"; done
@@ -124,6 +124,12 @@ check "new: not a terminal, so no attach but a hint" "$(cat "$tmp/stderr")" "hc 
 # 2. Live terminal of that name: no second one.
 : > "$LOG"; run proj -a acme --hc
 check "live: nothing started" "$(cat "$LOG")" "" "RUN"
+
+# 2b. Live with sub-agents running: hc lists their states before its own.
+echo '"records":{"a1":{"app":"claude-code","state":"working","title":"x"}},' > "$tmp/records"
+: > "$LOG"; run proj -a acme --hc
+check "live with sub-agents: nothing started" "$(cat "$LOG")" "" "RUN"
+rm -f "$tmp/records"
 
 # 3. Terminal gone, conversation on disk: resumed.
 reset

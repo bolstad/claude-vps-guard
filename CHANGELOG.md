@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-12-12
+
+### Fixed
+
+- `ccx <name> --hc` took a live Herdr Core session for a finished one while it had sub-agents
+  running, and tried to start another instead of attaching.
+
 ## [1.12.0] - 2026-12-12
 
 ### Added
