@@ -117,7 +117,7 @@ set -u
 
 # Bumped together with the CHANGELOG on every release, so an installed copy can say
 # which version it is ('ccx --version'); 'git describe' only works inside a clone.
-CCX_VERSION="1.10.1"
+CCX_VERSION="1.10.2"
 
 self="${BASH_SOURCE[0]}"
 while [ -L "$self" ]; do
@@ -313,6 +313,27 @@ hc_detach_key() {
     printf '%s' "${k:-ctrl+\\}"
 }
 
+# hc_show_tab <name>: called from inside an hc terminal, normally a tab in the
+# Herdr app. A session that is in one of the app's spaces has a tab of its own
+# there, and attaching here as well would show it twice: go to its tab instead
+# and leave this one to its shell. Fails (so the caller attaches) when the
+# session has no tab, or inside tmux, where HC_TERMINAL_ID is only inherited.
+hc_show_tab() {
+    [ -n "${HC_TERMINAL_ID:-}" ] && [ -z "${TMUX:-}" ] || return 1
+    local info addr i
+    info="$("$HC_BIN" get "$1" --json 2>/dev/null)"
+    case "$info" in *'"herdr.space":"'*) ;; *) return 1 ;; esac
+    addr="$(printf '%s' "$info" | grep -o '"address":"[^"]*"' | head -1 | cut -d'"' -f4)"
+    echo "ccx: '$1' has its own tab in the Herdr app. Elsewhere: hc attach $1" >&2
+    command -v herdr-app >/dev/null 2>&1 || return 0
+    # The app makes the tab a moment after the session starts.
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        herdr-app do pane.focus "{\"terminal\":\"$addr\"}" >/dev/null 2>&1 && break
+        sleep 0.3
+    done
+    return 0
+}
+
 # hc_attach_or_say <name>: attach this terminal to hc terminal <name> and exit.
 # Only from a terminal; called from a script (or ssh without -t), say how to
 # get there instead. Herdr Core shows nothing of its own once attached, so say
@@ -320,6 +341,7 @@ hc_detach_key() {
 hc_attach_or_say() {
     local n="$1" rc
     if [ -t 0 ] && [ -t 1 ]; then
+        hc_show_tab "$n" && exit 0
         echo "ccx: '$n' runs in Herdr Core, not tmux. Detach (Claude keeps running): $(hc_detach_key)" >&2
         [ "${CCX_HC_PAUSE:-1}" = 0 ] || sleep 1
         "$HC_BIN" attach "$n"

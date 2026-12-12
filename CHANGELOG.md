@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.10.2] - 2026-12-12
+
+### Fixed
+
+- `ccx <name> --hc` in a tab of the Herdr app showed the session twice: in the tab of its own and
+  attached in the current tab. ccx now goes to the session's tab and leaves the current one to its
+  shell. A session without a tab (`CCX_HC_SPACE=none`) is attached as before.
+
 ## [1.10.1] - 2026-12-12
 
 ### Fixed

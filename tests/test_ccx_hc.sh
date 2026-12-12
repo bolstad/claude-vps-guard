@@ -20,7 +20,7 @@ find_t() { for f in "$LIVE"/*; do [ -e "\$f" ] || continue; read -r a p < "\$f"
     if [ "\$(basename "\$f")" = "\$1" ] || [ "\$a" = "\$1" ]; then echo "\$(basename "\$f") \$a \$p"; return 0; fi; done; return 1; }
 case "\$1" in
     get) if t="\$(find_t "\$2")"; then set -- \$t
-             echo '{"address":"'"\$2"'","name":"'"\$1"'","state":"live","pid":'"\${3:-0}"'}'; exit 0; fi
+             echo '{"address":"'"\$2"'","name":"'"\$1"'","state":"live","pid":'"\${3:-0}"',"labels":{'"\$(grep -q -- "--name \$1 .*--label herdr.space=" "$LOG" 2>/dev/null && echo '"herdr.space":"sp11aa"')"'}}'; exit 0; fi
          echo '{"error":{"kind":"not_found"}}'; exit 3 ;;
     ls)  out=""; for f in "$LIVE"/*; do [ -e "\$f" ] || continue; read -r a p < "\$f"
              out="\$out\${out:+,}{\"address\":\"\$a\",\"agent\":\"claude-code\",\"name\":\"\$(basename "\$f")\",\"state\":\"live\",\"status\":{\"app\":\"claude-code\"}}"; done
@@ -31,10 +31,15 @@ case "\$1" in
     connect) cat >/dev/null; [ -e "$SPACES" ] && cat "$SPACES" ;;
 esac
 EOF
-chmod +x "$H/.local/bin/hc"
+# Fake Herdr app command line: logs what it is asked to do.
+cat > "$H/.local/bin/herdr-app" <<EOF
+#!/usr/bin/env bash
+echo "APP \$*" >> "$LOG"
+EOF
+chmod +x "$H/.local/bin/hc" "$H/.local/bin/herdr-app"
 
 ccx() {
-    ( cd "$tmp/work" && env -u TMUX -u CLAUDE_CONFIG_DIR -u CLAUDE_ACCOUNT -u CCX_BACKEND HOME="$H" \
+    ( cd "$tmp/work" && env -u TMUX -u HC_TERMINAL_ID -u CLAUDE_CONFIG_DIR -u CLAUDE_ACCOUNT -u CCX_BACKEND HOME="$H" \
         CLAUDE_GUARD_CONFIG=/nonexistent CCX_NO_WARN=1 CLAUDE_ACCOUNTS_DIR="$H/.claude-accounts" CCX_HC_CORE_CHECK=0 \
         CCX_TMUX_SOCKET="ccxhctest$$" CCX_LEGACY_SOCKET="ccxhctestl$$" \
         "$@" bash "$here/bin/ccx" "${ARGS[@]}" 2>>"$tmp/stderr" )
@@ -98,7 +103,7 @@ check "up --hc: refused" "$(cat "$tmp/stderr")" "works on tmux sessions only" ""
 reset
 mkdir -p "$H/.config/herdr-core"
 printf 'detach_key = "ctrl+q"\n' > "$H/.config/herdr-core/config.toml"
-line="cd $(printf %q "$tmp/work") && env -u TMUX -u CLAUDE_CONFIG_DIR -u CLAUDE_ACCOUNT -u CCX_BACKEND -u XDG_CONFIG_HOME HOME=$(printf %q "$H") CLAUDE_GUARD_CONFIG=/nonexistent CCX_NO_WARN=1 CCX_HC_PAUSE=0 CLAUDE_ACCOUNTS_DIR=$(printf %q "$H/.claude-accounts") bash $(printf %q "$here/bin/ccx") tty --hc --fresh"
+line="cd $(printf %q "$tmp/work") && env -u TMUX -u HC_TERMINAL_ID -u CLAUDE_CONFIG_DIR -u CLAUDE_ACCOUNT -u CCX_BACKEND -u XDG_CONFIG_HOME HOME=$(printf %q "$H") CLAUDE_GUARD_CONFIG=/nonexistent CCX_NO_WARN=1 CCX_HC_PAUSE=0 CLAUDE_ACCOUNTS_DIR=$(printf %q "$H/.claude-accounts") bash $(printf %q "$here/bin/ccx") tty --hc --fresh"
 if script -q /dev/null true </dev/null >/dev/null 2>&1; then
     out="$(script -q /dev/null bash -c "$line" </dev/null 2>&1)"          # BSD/macOS
 else
@@ -130,6 +135,27 @@ check "space: app without spaces, no label" "$(cat "$LOG")" "--name sp6 " "--lab
 echo '{"id":1,"jsonrpc":"2.0","error":{"code":-32601,"message":"method not found"}}' > "$SPACES"
 reset; run sp7 --hc --fresh
 check "space: older core without documents, no label" "$(cat "$LOG")" "--name sp7 " "--label"
+
+# 17. In a tab of the Herdr app the session already has a tab of its own:
+#     attaching here too would show it twice. Go to that tab instead.
+in_tty() { # extra environment, arguments
+    local l="${line/HOME=/$1 HOME=}"; l="${l% tty --hc --fresh} $2"
+    if script -q /dev/null true </dev/null >/dev/null 2>&1; then script -q /dev/null bash -c "$l" </dev/null 2>&1
+    else script -qec "bash -c $(printf %q "$l")" /dev/null </dev/null 2>&1; fi
+}
+spaces "$two"
+reset; out="$(in_tty HC_TERMINAL_ID=t1 "tab1 --hc --fresh")"
+check "in app: started, not attached here" "$(cat "$LOG")" "--name tab1 " "ATTACH"
+check "in app: goes to the session's tab" "$(cat "$LOG")" 'APP do pane.focus {"terminal":"t9"}' ""
+check "in app: says where it is" "$out" "'tab1' has its own tab in the Herdr app" ""
+out="$(in_tty HC_TERMINAL_ID=t1 "tab1 --hc")"
+check "in app, already live: not attached here either" "$(cat "$LOG")" "APP do pane.focus" "ATTACH"
+reset; out="$(in_tty "HC_TERMINAL_ID=t1 CCX_HC_SPACE=none" "tab2 --hc --fresh")"
+check "in app, session without a tab: attached here" "$(cat "$LOG")" "ATTACH tab2" "APP"
+reset; out="$(in_tty "HC_TERMINAL_ID=t1 TMUX=/x,1,0" "tab3 --hc --fresh")"
+check "in tmux with a leaked HC_TERMINAL_ID: attached" "$(cat "$LOG")" "ATTACH tab3" "APP"
+reset; out="$(in_tty "" "tab4 --hc --fresh")"
+check "outside the app: attached as before" "$(cat "$LOG")" "ATTACH tab4" "APP"
 rm -f "$SPACES"
 
 # 11-15 need tmux for 'ccx save'/'up' (they read tmux too).

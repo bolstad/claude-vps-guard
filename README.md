@@ -399,7 +399,9 @@ The Herdr app only shows terminals that belong to one of its spaces, so a new se
 app's first space, in a tab of its own. `CCX_HC_SPACE` picks another space by name or id, and
 `CCX_HC_SPACE=none` leaves the session out of the app (`hc ls` still lists it). Closing the tab,
 pane or space in the app ends the session; detach instead. A session started from inside another hc
-terminal is independent of it (`--no-parent`) and keeps running when that terminal ends. Without the app or any space, nothing
+terminal is independent of it (`--no-parent`) and keeps running when that terminal ends. Run in a
+tab of the app, ccx goes to the session's own tab instead of attaching in the current one, which
+would show the session twice. Without the app or any space, nothing
 changes.
 
 hc names allow only `a-z 0-9 - _`, at most 32 characters, so `Work.Site` becomes `work-site` and
