@@ -13,11 +13,32 @@ STATE_DIR="${CLAUDE_GUARD_STATE_DIR:-$HOME/.cache/claude-vps-guard}"
 
 say() { printf '%s\n' "$*"; }
 
+# own_dir <dir> <names...>: true unless <dir> holds anything besides <names>. bin/
+# and lib/ under PREFIX are deleted whole, which PREFIX=/usr/local or
+# PREFIX=~/.local would turn into deleting everybody else's programs.
+own_dir() {
+    local dir="$1" f n; shift
+    for f in "$dir"/* "$dir"/.[!.]*; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        case "${f##*/}" in ._*) continue ;; esac   # macOS metadata
+        for n in "$@" .DS_Store __pycache__; do [ "${f##*/}" = "$n" ] && continue 2; done
+        echo "error: $f is not part of claude-vps-guard, so $dir is left alone" >&2
+        return 1
+    done
+}
+prefix_is_ours() {
+    case "$PREFIX" in /*) ;; *) echo "error: PREFIX must be an absolute path: $PREFIX" >&2; return 1 ;; esac
+    own_dir "$PREFIX/bin" cc ccx ccx-statusline claude-guard claude-guarded claude-memwatch &&
+        own_dir "$PREFIX/lib" common.sh notify-mail.py
+}
+
+prefix_is_ours || exit 1
+
 # Only touch a unit that actually belongs to this installation. A unit of the
 # same name pointing somewhere else was put there by someone else, and removing
 # it would leave that setup running with no unit file behind it.
 belongs_to_prefix() {
-    [ -f "$1" ] && grep -q "$PREFIX" "$1"
+    [ -f "$1" ] && grep -qF -- "$PREFIX/" "$1"
 }
 
 case "$(uname -s)" in
@@ -56,12 +77,18 @@ for link in "$BINDIR/$CC_COMMAND_NAME" "$BINDIR/cc" "$BINDIR/ccx" "$BINDIR/claud
         "$PREFIX"/*) rm -f "$link" ;;
     esac
 done
-rm -rf "$PREFIX"
+rm -rf "$PREFIX/bin" "$PREFIX/lib"
+rm -f "$PREFIX/.DS_Store"
+rmdir "$PREFIX" 2>/dev/null || [ ! -d "$PREFIX" ] || say "left $PREFIX, it holds other files"
 say "files removed from $PREFIX"
 
 if [ "${PURGE:-0}" = "1" ]; then
-    rm -rf "$CONFIG_DIR" "$STATE_DIR"
-    say "config and state purged"
+    for dir in "$CONFIG_DIR" "$STATE_DIR"; do
+        case "$(basename "$dir")" in
+            *claude-vps-guard*) rm -rf "$dir"; say "purged $dir" ;;
+            *) say "left $dir: not a directory of its own, remove the files yourself" ;;
+        esac
+    done
 else
     say "config kept in $CONFIG_DIR, state kept in $STATE_DIR (PURGE=1 removes them)"
 fi

@@ -379,7 +379,7 @@ $ <span class="cmd">ccx -c 9705a6b4-66ab-4a01-b6ea-0416556fafad</span><span clas
 
   <div class="section-head"><h2 class="section-label">How it works</h2></div>
 
-  <p>It's three small, POSIX-ish shell scripts, each doing one job: <code>ccx</code> starts or reattaches to a named tmux session running Claude Code; <code>claude-memwatch</code> is a background watchdog that samples free memory; <code>claude-guard</code> inspects it and lets you see or release whatever it has paused. Together they put two independent layers between a session and the machine it's running on.</p>
+  <p>At its core it's three small, POSIX-ish shell scripts, each doing one job: <code>ccx</code> starts or reattaches to a named session running Claude Code; <code>claude-memwatch</code> is a background watchdog that samples free memory; <code>claude-guard</code> inspects it and lets you see or release whatever it has paused. Together they put two independent layers between a session and the machine it's running on.</p>
 
   <div class="layers">
     <div class="layer l1">
@@ -399,7 +399,7 @@ $ <span class="cmd">ccx -c 9705a6b4-66ab-4a01-b6ea-0416556fafad</span><span clas
 
   <p>Only a whitelist of process names can ever be paused &mdash; <code>claude</code>, <code>node</code>, <code>python</code>, a handful of others. <code>sshd</code>, <code>tmux</code>, and the shell itself are never candidates, so a struggling machine can never freeze you out of reaching it.</p>
 
-  <p>All of it runs inside tmux, which is what makes the rest possible: detach with <code>Ctrl-b d</code>, and <code>ccx &lt;name&gt;</code> reattaches. A dropped connection becomes a reattach instead of lost work.</p>
+  <p>Sessions run inside tmux, which is what makes the rest possible: detach with <code>Ctrl-b d</code>, and <code>ccx &lt;name&gt;</code> reattaches. A dropped connection becomes a reattach instead of lost work.</p>
 
   <div class="section-head"><h2 class="section-label">Where it earns its keep</h2></div>
 
@@ -427,7 +427,21 @@ $ <span class="cmd">ccx -c 9705a6b4-66ab-4a01-b6ea-0416556fafad</span><span clas
   <div class="case">
     <div class="case-bar"><span class="dot"></span><h3>The reboot that takes tmux with it</h3></div>
     <div class="case-body">
-      <p>A kernel update, a host migration, a power blip &mdash; the box comes back up and every tmux session is gone, along with any memory of which directory or account each one belonged to. Claude Code's own conversation history survives the reboot regardless. <code>ccx resumable</code> reads it back across every account and shows what's actually there, newest first, and whether it's genuinely waiting or already running somewhere else. <code>ccx -c &lt;session-id&gt;</code> skips the bookkeeping entirely &mdash; it finds the right directory and account itself, then either drops you into the pane already running it or rebuilds it from scratch.</p>
+      <p>A kernel update, a host migration, a power blip &mdash; the box comes back up and every tmux session is gone, along with any memory of which directory or account each one belonged to. Claude Code's own conversation history survives the reboot regardless. <code>ccx &lt;name&gt;</code> remembers which conversation that name last ran, and picks it up again in the same directory, under the same account. For anything older, <code>ccx resumable</code> reads the history back across every account and shows what's actually there, newest first, and whether it's genuinely waiting or already running somewhere else. <code>ccx -c &lt;session-id&gt;</code> skips the bookkeeping entirely &mdash; it finds the right directory and account itself, then either drops you into the pane already running it or rebuilds it from scratch.</p>
+    </div>
+  </div>
+
+  <div class="case">
+    <div class="case-bar"><span class="dot"></span><h3>The session you want in your pocket</h3></div>
+    <div class="case-body">
+      <p><code>ccx &lt;name&gt; --hc</code> starts the session in <a href="https://herdr.dev">Herdr Core</a> instead of tmux, so its apps, the iOS one included, can follow along and take over. Name, account and auto-resume work the same way.</p>
+    </div>
+  </div>
+
+  <div class="case">
+    <div class="case-bar"><span class="dot"></span><h3>The traffic you want to see</h3></div>
+    <div class="case-body">
+      <p><code>ccx &lt;name&gt; --proxy</code> starts the session with your proxy settings in its environment, so what it connects to can be logged or filtered in one place. Misspell it, or forget to configure the proxy, and nothing starts at all.</p>
     </div>
   </div>
 
@@ -439,7 +453,7 @@ cd claude-vps-guard
 ./install.sh
 ccx</pre>
 
-  <p>The installer copies the tools to <code>~/.local/share/claude-vps-guard</code>, links <code>ccx</code> and <code>claude-guard</code> onto your <code>PATH</code>, and registers the watchdog as a user service &mdash; <code>systemd --user</code> on Linux, <code>launchd</code> on macOS.</p>
+  <p>The installer copies the tools to <code>~/.local/share/claude-vps-guard</code>, links <code>ccx</code>, <code>claude-guard</code> and <code>ccx-statusline</code> onto your <code>PATH</code>, and registers the watchdog as a user service &mdash; <code>systemd --user</code> on Linux, <code>launchd</code> on macOS.</p>
 
   <p>The two layers aren't symmetric across platforms: Linux gets the full treatment, cgroup cap and watchdog together. macOS has no per-process memory limit to hook into, so the watchdog is the only line of defense there &mdash; one layer instead of two, but a real one; it's what catches a runaway session before Activity Monitor would even flag it.</p>
 

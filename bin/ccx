@@ -105,7 +105,8 @@
 # --proxy: start the session with the variables in CCX_PROXY_ENV (guard.conf) in
 # its environment, e.g. HTTPS_PROXY. Works with and without --hc, and only when
 # the session is started: one that already runs keeps what it has, and
-# 'ccx up' recreates sessions without it.
+# 'ccx up' recreates sessions without it. The variables are all it sets: a
+# program that ignores them still connects directly.
 #
 # Environment: CLAUDE_MEMORY_MAX (per-session cap, default 3G on Linux),
 #              CLAUDE_TMUX_SESSION (default session name),
@@ -124,7 +125,7 @@ set -u
 
 # Bumped together with the CHANGELOG on every release, so an installed copy can say
 # which version it is ('ccx --version'); 'git describe' only works inside a clone.
-CCX_VERSION="1.13.0"
+CCX_VERSION="1.13.1"
 
 self="${BASH_SOURCE[0]}"
 while [ -L "$self" ]; do
@@ -157,6 +158,19 @@ TMUX_CMD=(tmux -L "$CCX_SOCKET")
 # Pattern and replacement live in variables because bash 3.2 (stock macOS)
 # mangles the backslashes if they are written inline in ${var//.../...}.
 sq() { local q="'" r="'\\''"; printf "'%s'" "${1//$q/$r}"; }
+
+# Escape a value for an argument tmux expands as a format ('#' becomes '##').
+# Pattern in variables for the same bash 3.2 reason as in sq.
+tmux_literal() { local h="#" hh="##"; printf '%s' "${1//$h/$hh}"; }
+
+usage_error() { echo "ccx: $1. Nothing started. See: ccx --help" >&2; exit 2; }
+
+# An account is the name of one directory under CLAUDE_ACCOUNTS_DIR, never a path:
+# '-a ..' would otherwise run Claude Code on your home directory, unasked.
+valid_account() { case "$1" in ''|.*|-*|*/*|*[[:cntrl:]]*) return 1 ;; esac; }
+
+# A conversation id ends up in file patterns and command lines.
+valid_id() { case "$1" in ''|-*|*[!A-Za-z0-9_-]*) return 1 ;; esac; }
 
 # tmx <socket> <tmux-args...>: run tmux against a named server.
 tmx() {
@@ -502,12 +516,14 @@ while [ $# -gt 0 ]; do
             exit 0
             ;;
         -a|--account)
-            ACCOUNT="${2:-}"
+            [ -n "${2:-}" ] || usage_error "$1 needs an account name"
+            ACCOUNT="$2"
             ACCOUNT_EXPLICIT=1
             shift 2
             ;;
         --account=*)
             ACCOUNT="${1#--account=}"
+            [ -n "$ACCOUNT" ] || usage_error "--account needs an account name"
             ACCOUNT_EXPLICIT=1
             shift
             ;;
@@ -516,11 +532,13 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         -c|--continue)
-            CONTINUE_ID="${2:-}"
+            [ -n "${2:-}" ] || usage_error "$1 needs a session id"
+            CONTINUE_ID="$2"
             shift 2
             ;;
         --continue=*)
             CONTINUE_ID="${1#--continue=}"
+            [ -n "$CONTINUE_ID" ] || usage_error "--continue needs a session id"
             shift
             ;;
         --no-warn)
@@ -536,7 +554,8 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --from)
-            MANIFEST_FROM="${2:-}"
+            [ -n "${2:-}" ] || usage_error "$1 needs a file or a date"
+            MANIFEST_FROM="$2"
             shift 2
             ;;
         -n|--dry-run)
@@ -550,6 +569,11 @@ while [ $# -gt 0 ]; do
         --windows)
             OPEN_MODE=windows
             shift
+            ;;
+        -*)
+            # Not a session name: a misspelt '--proxy' must not start a session
+            # that goes around the proxy.
+            usage_error "unknown option '$1'"
             ;;
         *)
             if [ -z "$SESSION" ]; then
@@ -566,6 +590,19 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
+[ -z "$ACCOUNT" ] || valid_account "$ACCOUNT" || usage_error "'$ACCOUNT' is not an account name (no '/', no leading '.' or '-')"
+[ -z "$CONTINUE_ID" ] || valid_id "$CONTINUE_ID" || usage_error "'$CONTINUE_ID' is not a session id"
+case "$PROXY$SESSION" in
+    1ls|1resumable|1save|1up|1open|1doctor|1snapshots) usage_error "--proxy has no effect on 'ccx $SESSION'" ;;
+esac
+
+# proxy_too_late [name]: called before attaching to a session that already runs.
+proxy_too_late() {
+    [ -n "$PROXY" ] || return 0
+    echo "ccx: '${1:-${SESSION}}' is already running, so --proxy changes nothing. End it (/exit) and run ccx again." >&2
+    [ -t 2 ] && sleep "${CCX_HC_PAUSE:-2}"
+    return 0
+}
 
 # Memory used by one tmux session. On Linux a capped session lives in its own
 # systemd scope, whose cgroup accounting is exact; everywhere else the process
@@ -720,7 +757,7 @@ account_of_dir() {
 registry_put() { # name, account, cwd, session id
     local tmp
     [ -n "$1" ] && [ -n "$4" ] || return 0
-    mkdir -p "$GUARD_STATE_DIR" 2>/dev/null || return 0
+    guard_state_dir 2>/dev/null || return 0
     tmp="$REGISTRY.tmp.$$"
     {
         printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$(date +%s)"
@@ -991,7 +1028,7 @@ cmd_snapshots() {
 CCX_SELF="$GUARD_BIN_DIR/$(basename "$self")"
 
 cmd_save() {
-    mkdir -p "$GUARD_STATE_DIR"
+    guard_state_dir
     local live sock names name acct cwd sid backend seen="" rows="" tmp conv
     conv="$(live_named_conversations)"
     registry_record "$conv"
@@ -1029,7 +1066,7 @@ cmd_save() {
         save_preboot_copy
         update_daily_snapshot "$rows"
     fi
-    tmp="$MANIFEST.tmp.$$"
+    tmp="$(mktemp "$MANIFEST.tmp.XXXXXX")" || return 1
     printf '%s' "$rows" > "$tmp"
     # .prev holds the list before the last real change; the timestamp column
     # differs on every save and must not count as one.
@@ -1109,6 +1146,13 @@ cmd_up() {
 
     while IFS="$TAB" read -r name acct cwd sid saved backend; do
         [ -n "$name" ] || continue
+        # The command is typed into a shell, where a control character would end
+        # it and let the rest of the row run as a command of its own.
+        case "$name$acct$cwd$sid" in *[[:cntrl:]]*) acct="" ;; esac
+        case "$name" in -*) acct="" ;; esac
+        if { [ "$acct" != "-" ] && ! valid_account "$acct"; } || { [ "$sid" != "-" ] && ! valid_id "$sid"; }; then
+            echo "  !  a row in $MANIFEST is not a valid session, skipped" >&2; failed=$((failed + 1)); continue
+        fi
         if [ "${backend:-}" = hc ]; then
             # A Herdr Core session: attach if its terminal lives (hc cannot tell
             # whether a window already shows it, so one is always opened),
@@ -1207,18 +1251,20 @@ if [ -z "$CONTINUE_ID" ] && [ -z "$RESUME" ] && [ -z "$FRESH" ] && [ "${CCX_AUTO
     if ! name_running "$_name"; then
         _live="$(all_live_claude_sessions)"
         while IFS="$TAB" read -r _acct _cwd _sid; do
-            [ -n "$_sid" ] || continue
+            valid_id "$_sid" || continue
             _file="$(conversation_file "$_acct" "$_sid")" || continue
             _hit="$(grep -m1 "^$_sid$TAB" <<<"$_live")"
             if [ -n "$_hit" ]; then
                 _target="$(cut -d "$TAB" -f5 <<<"$_hit")"
                 if [ -n "$_target" ] && "${TMUX_CMD[@]}" has-session -t "$_target" 2>/dev/null; then
                     echo "ccx: '$_name' last ran conversation ${_sid:0:8}…, which is open in tmux '${_target%%:*}' - attaching there." >&2
+                    proxy_too_late "${_target%%:*}"
                     exec "${TMUX_CMD[@]}" attach -t "$_target"
                 fi
                 _hcn="$(hc_name_of_pid "$(cut -d "$TAB" -f4 <<<"$_hit")")"
                 if [ -n "$_hcn" ]; then
                     echo "ccx: '$_name' last ran conversation ${_sid:0:8}…, which runs in Herdr Core terminal '$_hcn' - attaching there." >&2
+                    proxy_too_late "$_hcn"
                     hc_attach_or_say "$_hcn"
                 fi
                 echo "ccx: conversation ${_sid:0:8}… of '$_name' is already running outside tmux (pid $(cut -d "$TAB" -f4 <<<"$_hit")); starting a new one." >&2
@@ -1246,10 +1292,11 @@ if [ -n "$CONTINUE_ID" ] && [ -z "$AUTO_RESUMED" ]; then
         pid="$(cut -d "$TAB" -f4 <<<"$live")"
         tmux_target="$(cut -d "$TAB" -f5 <<<"$live")"
         if [ -n "$tmux_target" ] && "${TMUX_CMD[@]}" has-session -t "$tmux_target" 2>/dev/null; then
+            proxy_too_late "${tmux_target%%:*}"
             exec "${TMUX_CMD[@]}" attach -t "$tmux_target"
         fi
         hcn="$(hc_name_of_pid "$pid")"
-        [ -n "$hcn" ] && hc_attach_or_say "$hcn"
+        [ -n "$hcn" ] && { proxy_too_late "$hcn"; hc_attach_or_say "$hcn"; }
         echo "session $CONTINUE_ID is already active (pid $pid) but not reachable through tmux or Herdr Core." >&2
         echo "find its terminal directly, e.g.: ps -p $pid -o pid,etime,command" >&2
         exit 1
@@ -1332,12 +1379,6 @@ if [ -n "$PROXY" ]; then
         exit 2
     fi
 fi
-proxy_too_late() {
-    [ -n "$PROXY" ] || return 0
-    echo "ccx: '$SESSION' is already running, so --proxy changes nothing. End it (/exit) and run ccx again." >&2
-    [ -t 2 ] && sleep "${CCX_HC_PAUSE:-2}"
-    return 0
-}
 
 if [ -n "$HC_MODE" ]; then
     hc_live "$SESSION" && { proxy_too_late; hc_attach_or_say "$SESSION"; }
@@ -1417,21 +1458,21 @@ fi
 # read the account back and later windows in the session start on it too.
 RESUME_ARG=""
 [ -n "$RESUME" ] && RESUME_ARG=" --resume"
-[ -n "$CONTINUE_ID" ] && RESUME_ARG=" --resume '$CONTINUE_ID'"
+[ -n "$CONTINUE_ID" ] && RESUME_ARG=" --resume $(sq "$CONTINUE_ID")"
 # A blank conversation gets its id from us, so the name registry knows it from
 # the first second (auto-resume). '-r' opens a picker, whose choice is only
 # learnt from the lock file by a later registry_refresh.
 RECORD_ID="$CONTINUE_ID"
 if [ -z "$RESUME_ARG" ]; then
     RECORD_ID="$(new_uuid)"
-    [ -n "$RECORD_ID" ] && RESUME_ARG=" --session-id '$RECORD_ID'"
+    [ -n "$RECORD_ID" ] && RESUME_ARG=" --session-id $(sq "$RECORD_ID")"
 fi
 
 # '-c' resolved a directory the target conversation actually ran in; hand it
 # to 'tmux new-session -c' so the pane starts there regardless of where this
 # command itself was invoked from.
-NEW_SESSION_ARGS=(-d -s "$SESSION")
-[ -n "$FOUND_CWD" ] && NEW_SESSION_ARGS+=(-c "$FOUND_CWD")
+NEW_SESSION_ARGS=(-d -s "$(tmux_literal "$SESSION")")
+[ -n "$FOUND_CWD" ] && NEW_SESSION_ARGS+=(-c "$(tmux_literal "$FOUND_CWD")")
 
 # history-limit is read when a pane is created, so it has to be in place before
 # new-session. Chained into the same tmux call, it also lands on a server that
@@ -1446,11 +1487,11 @@ for _pair in ${PROXY_ENV[@]+"${PROXY_ENV[@]}"}; do PROXY_ARGS="$PROXY_ARGS $(sq 
 
 if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
     "${TMUX_CMD[@]}" "${HISTORY_PRE[@]}" \; new-session "${NEW_SESSION_ARGS[@]}" \
-        "exec env$PROXY_ARGS CLAUDE_CONFIG_DIR='$CLAUDE_CONFIG_DIR' '$GUARD_BIN_DIR/claude-guarded'$RESUME_ARG" >/dev/null || exit 1
+        "exec env$PROXY_ARGS $(sq "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR") $(sq "$GUARD_BIN_DIR/claude-guarded")$RESUME_ARG" >/dev/null || exit 1
     "${TMUX_CMD[@]}" set-environment -t "$SESSION" CLAUDE_CONFIG_DIR "$CLAUDE_CONFIG_DIR"
 else
     "${TMUX_CMD[@]}" "${HISTORY_PRE[@]}" \; new-session "${NEW_SESSION_ARGS[@]}" \
-        "exec env -u CLAUDE_CONFIG_DIR$PROXY_ARGS '$GUARD_BIN_DIR/claude-guarded'$RESUME_ARG" >/dev/null || exit 1
+        "exec env -u CLAUDE_CONFIG_DIR$PROXY_ARGS $(sq "$GUARD_BIN_DIR/claude-guarded")$RESUME_ARG" >/dev/null || exit 1
 fi
 registry_put "$SESSION" "$(account_of_dir "${CLAUDE_CONFIG_DIR:-}")" "${FOUND_CWD:-$PWD}" "$RECORD_ID"
 # Machine and session name as window title, so Ghostty windows and tabs can be

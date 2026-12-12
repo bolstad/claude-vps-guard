@@ -29,9 +29,35 @@ esac
 say() { printf '%s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 
+# own_dir <dir> <names...>: true unless <dir> holds anything besides <names>. bin/
+# and lib/ under PREFIX are deleted whole, which PREFIX=/usr/local or
+# PREFIX=~/.local would turn into deleting everybody else's programs.
+own_dir() {
+    local dir="$1" f n; shift
+    for f in "$dir"/* "$dir"/.[!.]*; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        case "${f##*/}" in ._*) continue ;; esac   # macOS metadata
+        for n in "$@" .DS_Store __pycache__; do [ "${f##*/}" = "$n" ] && continue 2; done
+        echo "error: $f is not part of claude-vps-guard, so $dir is left alone" >&2
+        return 1
+    done
+}
+prefix_is_ours() {
+    case "$PREFIX" in /*) ;; *) echo "error: PREFIX must be an absolute path: $PREFIX" >&2; return 1 ;; esac
+    own_dir "$PREFIX/bin" cc ccx ccx-statusline claude-guard claude-guarded claude-memwatch &&
+        own_dir "$PREFIX/lib" common.sh notify-mail.py
+}
+
+prefix_is_ours || { echo "choose a PREFIX of its own, e.g. $HOME/.local/share/claude-vps-guard" >&2; exit 1; }
+if [ "$BINDIR" = "$PREFIX/bin" ]; then
+    echo "error: BINDIR and PREFIX/bin are the same directory: $BINDIR" >&2; exit 1
+fi
+
 # --- files -------------------------------------------------------------------
 
 mkdir -p "$PREFIX" "$BINDIR" "$CONFIG_DIR" "$STATE_DIR/paused" "$LOG_DIR"
+# Session lists, logged command lines and alert settings are nobody else's business.
+chmod 700 "$CONFIG_DIR" "$STATE_DIR"
 rm -rf "$PREFIX/bin" "$PREFIX/lib"
 cp -R "$SRC/bin" "$SRC/lib" "$PREFIX/"
 chmod +x "$PREFIX"/bin/* "$PREFIX/lib/notify-mail.py"
@@ -69,7 +95,7 @@ if [ ! -f "$CONFIG_DIR/mail.env" ]; then
     cp "$SRC/config/mail.env.example" "$CONFIG_DIR/mail.env.example"
     say "SMTP alerts are optional: fill in $CONFIG_DIR/mail.env.example and rename it to mail.env"
 fi
-chmod 600 "$CONFIG_DIR"/mail.env* 2>/dev/null || true
+chmod 600 "$CONFIG_DIR"/mail.env* "$CONFIG_DIR"/guard.conf* 2>/dev/null || true
 
 # --- service -----------------------------------------------------------------
 

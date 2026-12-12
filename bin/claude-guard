@@ -90,13 +90,22 @@ case "$cmd" in
     resume|kill)
         sig=CONT
         [ "$cmd" = kill ] && sig=KILL
+        # Never hand kill anything but one process: -1 is every process you own.
+        valid_pid() { case "$1" in ''|*[!0-9]*|0*|1) return 1 ;; esac; }
         targets=""
         if [ "$arg" = all ]; then
             for marker in "$GUARD_PAUSED_DIR"/*; do
                 [ -e "$marker" ] || continue
-                targets="$targets $(basename "$marker")"
+                pid="$(basename "$marker")"
+                valid_pid "$pid" || continue
+                # A marker can outlive its process, and the pid then belongs to
+                # something else. What the watchdog froze is still stopped.
+                if ! pid_stopped "$pid"; then
+                    rm -f "$marker"; echo "pid=$pid is not paused any more, left alone"; continue
+                fi
+                targets="$targets $pid"
             done
-        elif [ -n "$arg" ]; then
+        elif valid_pid "$arg"; then
             targets="$arg"
         else
             echo "usage: claude-guard $cmd <pid|all>" >&2

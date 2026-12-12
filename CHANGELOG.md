@@ -6,6 +6,46 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.13.1] - 2026-12-12
+
+Security audit of 1.13.0. No remote attack was found; the fixes are about odd input, misspelt options
+and shared machines. Re-run `./install.sh` to get them, including the stricter file modes.
+
+### Security
+
+- `install.sh` and `uninstall.sh` deleted `bin` and `lib` under `PREFIX` (uninstall: all of `PREFIX`)
+  whatever else was there, so `PREFIX=/usr/local` or `PREFIX=~/.local` removed other programs. They
+  now refuse when the directories hold anything that is not ours, and `PURGE=1` only deletes config
+  and state directories named after the project.
+- An option ccx does not know is refused. `ccx work --porxy` used to start the session without the
+  proxy and without a word. `--proxy` on a command it has no effect on (`up`, `ls`) is refused too,
+  and attaching to a conversation that already runs elsewhere now says that `--proxy` changed nothing.
+- `claude-guard resume|kill` accept one process id only. `kill -1` meant every process you own.
+  `kill all` leaves a process alone that is no longer paused, since its id may have been reused.
+- An account name with a quote in it, or such a path in `CLAUDE_CONFIG_DIR`, could run as shell code
+  when the tmux session was created.
+- `-a` takes a name, not a path: `-a ..` ran Claude Code with your home directory as its config.
+- `ccx up --from` skips rows with control characters, option-like names or invalid accounts and ids;
+  the command is typed into a shell, where a control character could end it early.
+- The mailer refuses an unknown `SMTP_SECURITY` (such as `tls`) instead of sending the password
+  unencrypted.
+- The config and state directories are readable by you only, since they hold directories, command
+  lines and alert settings.
+
+### Fixed
+
+- `ccx <name> -a`, `-c` or `--from` without a value hung at full CPU.
+- A session resumed in a directory with `#(` or `#{` in its name started in the home directory.
+- The README's `ccx up` app logged to a fixed name in the shared `/tmp`.
+
+### Changed
+
+- The README starts with what the tools are used for, lists every setting and has a Security section.
+
+### Added
+
+- `tests/test_security.sh`.
+
 ## [1.13.0] - 2026-12-12
 
 ### Added
@@ -378,14 +418,25 @@ First tagged release. Everything below was developed between 2026-07-18 and
   `low-mem`, some with 8G still available. A value set anyway is now reported as
   ignored rather than dropped silently. The setting works as intended on Linux.
 
-[1.0.0]: https://github.com/bolstad/claude-vps-guard/releases/tag/v1.0.0
-[1.1.0]: https://github.com/bolstad/claude-vps-guard/releases/tag/v1.1.0
-[1.1.1]: https://github.com/bolstad/claude-vps-guard/compare/v1.1.0...v1.1.1
-[1.2.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.1.1...v1.2.0
-[1.3.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.2.0...v1.3.0
-[1.4.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.3.0...v1.4.0
-[1.5.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.4.0...v1.5.0
-[1.6.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.5.0...v1.6.0
-[Unreleased]: https://github.com/bolstad/claude-vps-guard/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/bolstad/claude-vps-guard/compare/v1.13.1...HEAD
+[1.13.1]: https://github.com/bolstad/claude-vps-guard/compare/v1.13.0...v1.13.1
+[1.13.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.12.1...v1.13.0
+[1.12.1]: https://github.com/bolstad/claude-vps-guard/compare/v1.12.0...v1.12.1
+[1.12.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.11.0...v1.12.0
+[1.11.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.10.2...v1.11.0
+[1.10.2]: https://github.com/bolstad/claude-vps-guard/compare/v1.10.1...v1.10.2
+[1.10.1]: https://github.com/bolstad/claude-vps-guard/compare/v1.10.0...v1.10.1
+[1.10.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.9.0...v1.10.0
+[1.9.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.8.1...v1.9.0
+[1.8.1]: https://github.com/bolstad/claude-vps-guard/compare/v1.8.0...v1.8.1
+[1.8.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.6.1...v1.7.0
 [1.6.1]: https://github.com/bolstad/claude-vps-guard/compare/v1.6.0...v1.6.1
+[1.6.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.5.0...v1.6.0
+[1.5.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.4.0...v1.5.0
+[1.4.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.3.0...v1.4.0
+[1.3.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.2.0...v1.3.0
+[1.2.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.1.1...v1.2.0
+[1.1.1]: https://github.com/bolstad/claude-vps-guard/compare/v1.1.0...v1.1.1
+[1.1.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/bolstad/claude-vps-guard/releases/tag/v1.0.0

@@ -59,7 +59,7 @@ GUARD_USER="${GUARD_USER:-$(id -un)}"
 # machine (macOS hostnames like "Christians-iMac" are rarely the name you use).
 CCX_HOST_LABEL="${CCX_HOST_LABEL:-$(hostname -s 2>/dev/null || uname -n)}"
 # Colours for the account label next to the machine name, as "name=colour"
-# pairs ("atdt=160 bolstad=99"). Accounts not listed get a colour derived from
+# pairs ("acme=160 home=99"). Accounts not listed get a colour derived from
 # their name, from a palette of their own so they do not look like a host.
 CCX_ACCOUNT_COLORS="${CCX_ACCOUNT_COLORS:-}"
 # Scrolling on ccx's own tmux server: mouse wheel and PgUp/PgDn ('off' leaves the
@@ -203,6 +203,13 @@ account_color() {
     palette=(208 160 99 31 136 162 24 94)
     sum="$(printf '%s' "$1" | cksum | cut -d ' ' -f1)"
     echo "${palette[$(( sum % ${#palette[@]} ))]}"
+}
+
+# The state directory holds directories, conversation ids and command lines, so it
+# is created for the user only. An existing one keeps the mode it has.
+guard_state_dir() {
+    [ -d "$GUARD_STATE_DIR" ] && return 0
+    mkdir -p "$GUARD_STATE_DIR" && chmod 700 "$GUARD_STATE_DIR"
 }
 
 pid_alive()  { kill -0 "$1" 2>/dev/null; }

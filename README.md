@@ -1,17 +1,35 @@
 # claude-vps-guard
 
-Keeps long-running [Claude Code](https://claude.com/claude-code) sessions from taking down the
-machine they run on, and keeps them alive across dropped connections.
+Run many long-lived [Claude Code](https://claude.com/claude-code) sessions on one machine without
+losing the machine or the sessions: memory caps and a watchdog against runaway processes, and named
+sessions that survive dropped connections, crashed terminals and reboots.
 
 A single Claude Code session can grow to several gigabytes. On a small VPS that ends with the
 kernel OOM killer picking a victim more or less at random, which in practice means losing sshd,
 the web server, or every other session at once. This package puts two independent limits in the
-way, and gives sessions a stable home in tmux so a lost connection is a reattach rather than lost
-work.
+way, and gives every session a name and a stable home (tmux, or Herdr Core if you want to follow it
+from your phone), so a lost connection is a reattach rather than lost work.
 
 Works on Linux and macOS. Bash 3.2 compatible, so the stock macOS shell is enough.
 
 Longer write-up: [Built to survive the machine it runs on](docs/blog.html).
+
+## What people use it for
+
+| You want to | Use |
+| --- | --- |
+| Run Claude Code on a small VPS without the OOM killer taking sshd or the web server with it | `./install.sh`, then `ccx` instead of `claude`. [Protection](#two-layers-of-protection) |
+| Start something over ssh, close the laptop and pick it up later | `ccx work`, detach with `Ctrl-b d`, `ccx work` again. [Use](#use) |
+| Keep several sessions going at once and see what each one costs in memory | `ccx work`, `ccx review`, `ccx ls` |
+| Stay logged in to several Claude accounts side by side (clients, private and work) | `ccx work -a acme`. [Multiple accounts](#multiple-accounts) |
+| Carry on with the same conversation after a reboot or crash | `ccx work` again, or `ccx -c <id>` for any other. [Resuming](#resuming-after-a-reboot) |
+| Get a dozen sessions back on screen after the terminal died (macOS and Ghostty) | `ccx up`. [Reopening everything](#reopening-everything-in-one-sweep) |
+| Follow and answer a session from your phone | `ccx work --hc`. [Herdr Core](#herdr-core-instead-of-tmux) |
+| Send a session's traffic through a proxy, to log or filter it | `ccx work --proxy`. [Proxy](#starting-a-session-behind-a-proxy) |
+| Tell at a glance which machine and account a session runs on | The tmux status bar, and `ccx-statusline` outside tmux |
+
+It is not a sandbox: a session has the same access to your files and network as `claude` started by
+hand. See [Security](#security) for what it protects and what it does not.
 
 ## What you get
 
@@ -20,6 +38,7 @@ Longer write-up: [Built to survive the machine it runs on](docs/blog.html).
 | `ccx` | Start or reattach to a named tmux session running Claude Code, memory capped where the platform allows it. `-a <account>` runs it under a separate, persistent login; `-r` resumes the previous conversation instead of starting a blank one. A name whose tmux session is gone picks up the conversation it last ran on its own (`--fresh` for a blank one). |
 | `ccx -c <session-id>` | Continue one specific Claude Code conversation by id: finds its directory and account automatically, or jumps to its tmux pane if it is already running. |
 | `ccx <name> --hc` | The same session, account and auto-resume, but as a terminal in [Herdr Core](https://herdr.dev) instead of tmux, so the Herdr apps (iOS among them) can follow and take it over. |
+| `ccx <name> --proxy` | The same session, started with the proxy variables from `guard.conf` in its environment. |
 | `ccx ls` | List Claude sessions with memory used per session. |
 | `ccx resumable` | List Claude Code conversations you can resume, across every account, newest first - flags which ones already have a live process attached. |
 | `ccx up` | macOS + Ghostty: reopen every session in one sweep, one tab per session. Attaches to the ones still alive in tmux and recreates the lost ones with `claude --resume`. |
@@ -27,9 +46,10 @@ Longer write-up: [Built to survive the machine it runs on](docs/blog.html).
 | `ccx --version` | Print the version of the installed copy, so you can tell which machines have been upgraded. |
 | `ccx snapshots` | List the daily snapshots of the session list, the safety net if the list itself gets replaced. |
 | `ccx doctor` | Check that the tmux server can read a directory; explains the misleading "low max file descriptors" crash on macOS. |
+| `ccx-statusline` | Machine, account, model and directory in Claude Code's own status line. |
 | `claude-guard` | Inspect the watchdog, see and release paused processes, control the service. |
 
-Two layers of protection:
+### Two layers of protection
 
 1. **Per-session cap.** On Linux each session runs in its own systemd scope with `MemoryMax`
    (default 3G) and swap disabled for that scope. A runaway session is OOM killed inside its own
@@ -50,8 +70,8 @@ cd claude-vps-guard
 ./install.sh          # or: make install
 ```
 
-The installer copies the tools to `~/.local/share/claude-vps-guard`, links `ccx` and
-`claude-guard` into `~/.local/bin`, writes a default config to
+The installer copies the tools to `~/.local/share/claude-vps-guard`, links `ccx`,
+`claude-guard` and `ccx-statusline` into `~/.local/bin`, writes a default config to
 `~/.config/claude-vps-guard/guard.conf`, and registers the watchdog with systemd (Linux) or
 launchd (macOS).
 
@@ -61,7 +81,7 @@ the bundled SMTP alerts.
 Useful variables:
 
 ```sh
-PREFIX=/opt/claude-vps-guard ./install.sh    # install elsewhere
+PREFIX=~/apps/claude-vps-guard ./install.sh  # install elsewhere, in a directory of its own
 BINDIR=~/bin ./install.sh                    # link the commands elsewhere
 CC_COMMAND_NAME=cc ./install.sh              # shorter name, clashes with the C compiler
 NO_SERVICE=1 ./install.sh                    # files only, no watchdog service
@@ -78,7 +98,9 @@ On Linux, enable lingering so the watchdog keeps running when no one is logged i
 sudo loginctl enable-linger "$USER"
 ```
 
-Remove everything with `./uninstall.sh` (`PURGE=1` also drops config and logs).
+Remove everything with `./uninstall.sh` (`PURGE=1` also drops config and logs). Both scripts replace
+or delete `bin` and `lib` under `PREFIX`, and refuse to when other programs live there, as under
+`/usr/local` or `~/.local`.
 
 ## Upgrade
 
@@ -212,7 +234,7 @@ ccx resumable all   # everything
 ```
 TIME              ACCOUNT      STATUS         NAME                 SESSION                                PATH
 2026-08-15 19:51  -            resumable      -                    f1c49de2-4654-45d8-aaaf-cb2baf940bff   /home/me/claude-vps-guard
-2026-08-15 19:51  atdt         active (busy)  some-project-7d      44b6663b-7fa9-406c-9559-e57fe093752d   /home/me/some-project
+2026-08-15 19:51  acme         active (busy)  some-project-7d      44b6663b-7fa9-406c-9559-e57fe093752d   /home/me/some-project
 ```
 
 `ACCOUNT` is `-` for the default account, matching the `ACCOUNT` column in `ccx ls`.
@@ -232,7 +254,7 @@ apart, not just the file's presence:
 
 ```sh
 cd /home/me/some-project
-ccx work -a atdt -r   # drop '-a' for a '-' (default account) row
+ccx work -a acme -r   # drop '-a' for a '-' (default account) row
 ```
 
 Or skip the `cd` and the account bookkeeping entirely and hand `ccx` the session id straight from the
@@ -275,7 +297,7 @@ session on another machine (over ssh) cannot be mistaken for a local one. The na
 unless `CCX_HOST_LABEL` is set in `guard.conf`; `CCX_HOST_COLOR` overrides the colour. Right after
 it comes the account the session runs as (`-a`), also in a colour of its own: the name of its
 `CLAUDE_CONFIG_DIR`, or a grey `default` without one. Account colours are derived from the name, so
-they are the same on every machine; `CCX_ACCOUNT_COLORS="atdt=160 bolstad=99"` overrides them.
+they are the same on every machine; `CCX_ACCOUNT_COLORS="acme=160 home=99"` overrides them.
 
 Outside tmux, `ccx-statusline` shows the same name and colour in Claude Code's own status line,
 followed by the account, model and directory. Add to `~/.claude/settings.json` (and each account's):
@@ -355,7 +377,7 @@ When Ghostty is not running there is no terminal to type `ccx up` into, so wrap 
 you can start from Spotlight or the Dock:
 
 ```sh
-osacompile -o ~/Applications/ccx-up.app -e 'do shell script "$HOME/.local/bin/ccx up > /tmp/ccx-up.log 2>&1 &"'
+osacompile -o ~/Applications/ccx-up.app -e 'do shell script "$HOME/.local/bin/ccx up > $HOME/Library/Logs/ccx-up.log 2>&1 &"'
 ```
 
 The first run asks macOS whether the app may control Ghostty (Automation permission).
@@ -392,8 +414,12 @@ CCX_PROXY_ENV="HTTPS_PROXY=http://127.0.0.1:3128 HTTP_PROXY=http://127.0.0.1:312
 ```
 
 It works in tmux and with `--hc`, and only when the session starts: one that already runs is attached
-unchanged, and ccx says so. `ccx up` recreates sessions without it. If `CCX_PROXY_ENV` is not set,
-nothing is started.
+unchanged, and ccx says so. `ccx up` recreates sessions without it. If `CCX_PROXY_ENV` is not set, or
+the option is misspelt, nothing is started.
+
+The variables are all ccx sets. Claude Code and most command line tools follow them, but a program
+that ignores them still connects directly, so use a firewall when the traffic *must* take the proxy.
+Keep passwords out of `CCX_PROXY_ENV`: they would be visible in the process list.
 
 ### Herdr Core instead of tmux
 
@@ -425,7 +451,9 @@ them (hc cannot tell whether a window already shows one, so a tab is always open
 crash or restart, recreates them in Herdr Core with their conversation. `/clear` and `/resume`
 inside an hc session are followed like in tmux: Claude Code's lock file carries its pid, which is
 the program of the hc terminal. `ccx -c <id>` and auto-resume attach to the hc terminal when the
-conversation already runs there. `ccx ls` and `ccx doctor` read tmux only; use `hc ls`. ccx asks
+conversation already runs there. `ccx ls` and `ccx doctor` read tmux only; use `hc ls`. `ccx save`
+and `ccx up` take no `--hc`, so with `CCX_BACKEND=hc` in your environment run them as
+`CCX_BACKEND=tmux ccx up`; they still cover the hc sessions. ccx asks
 Herdr Core only when a core is already running (a `herdr-core hold` process), so neither a ccx call
 nor the minute save job ever starts one.
 
@@ -451,6 +479,24 @@ See [`config/guard.conf.example`](config/guard.conf.example) for the annotated d
 | `CLAUDE_ACCOUNTS_DIR` | `~/.claude-accounts` | Where `ccx -a <account>` keeps per-account config dirs. |
 | `DRY_RUN` | `0` | `1` logs intended actions without pausing or notifying. |
 | `CAND_RE` | see example | Command names eligible for pausing. |
+| `NOTIFY_COOLDOWN` | `60` | Minimum seconds between alerts. |
+| `NOTIFY_CMD` | unset | Command for alerts, see [Alerts](#alerts). |
+| `CCX_PROXY_ENV` | unset | What `ccx --proxy` adds to a session's environment. |
+| `CCX_HOST_LABEL`, `CCX_HOST_COLOR` | `hostname -s`, derived | Machine name and colour in the status bar. |
+| `CCX_ACCOUNT_COLORS` | derived | Account colours, as `name=colour` pairs. |
+| `CCX_TMUX_SCROLL`, `CCX_TMUX_HISTORY` | `on`, `50000` | Mouse and PgUp/PgDn scrolling, and lines kept per pane. |
+
+These are set in the environment of the shell you call `ccx` from:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `CCX_BACKEND` | `tmux` | `hc` starts every session in Herdr Core. |
+| `CCX_HC_SPACE` | the first | Space in the Herdr app for new sessions, `none` to leave them out. |
+| `CCX_AUTO_RESUME` | `1` | `0` starts a blank conversation unless told otherwise. |
+| `CCX_OPEN_MODE` | `tabs` | `windows` makes `ccx up` open a window per session. |
+| `CCX_SNAPSHOT_KEEP_DAYS` | `30` | Days the daily snapshots are kept. |
+| `CCX_WARN` | `boot` | `never` turns off the question after a restart. |
+| `CCX_TMUX_SOCKET` | `ccx` | Name of ccx's own tmux server. |
 
 The defaults are sized for a small VPS. On a machine with more RAM, scale the thresholds up:
 on a 32G workstation something like `FLOOR_MB=2048`, `CRIT_MB=1024`, `PROC_HARD_MB=8192`.
@@ -482,6 +528,35 @@ takes a subject argument and a body on stdin:
 ```sh
 NOTIFY_CMD="$HOME/bin/webhook-alert.sh"
 ```
+
+An alert holds the first 80 characters of each paused command line. `SMTP_SECURITY` is `starttls`
+(default), `ssl` or `none`; `none` sends the password unencrypted, and any other value is refused.
+
+## Security
+
+**What it protects against:** one process of yours using up the machine's memory. The cap is
+enforced by the kernel on Linux; the watchdog acts on your own processes only. Nothing runs as root.
+
+**What it does not do:** limit what Claude Code may read, write, run or connect to. Accounts (`-a`)
+separate logins, not access: every session runs as you and can read the other accounts' files.
+
+**What it stores:** no passwords or tokens of its own, apart from `mail.env` if you fill it in.
+`~/.cache/claude-vps-guard` holds session names, directories, conversation ids and, for paused
+processes, full command lines, which can include a prompt given to `claude -p`. That directory and
+`~/.config/claude-vps-guard` are readable by you only (since 1.13.1, applied by the installer).
+
+**What it trusts:** `guard.conf` is shell code that every command runs, so keep it writable by you
+only. Session lists given to `ccx up --from` are checked row by row, but a list still decides which
+directories and conversations are opened.
+
+The tests run in throwaway homes and tmux servers and never touch your sessions:
+
+```sh
+for t in tests/*.sh; do bash "$t"; done
+```
+
+Found a vulnerability? Open an [issue](https://github.com/bolstad/claude-vps-guard/issues) that says so
+without the details, and you will get a way to send them.
 
 ## Platform differences
 

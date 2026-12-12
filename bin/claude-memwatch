@@ -28,6 +28,8 @@ NOTIFY_STAMP="$GUARD_STATE_DIR/last_notify"
 KEEP_LOG_BYTES="${KEEP_LOG_BYTES:-$(( 5 * 1024 * 1024 ))}"
 SELF_PID=$$
 
+umask 077
+guard_state_dir
 mkdir -p "$GUARD_PAUSED_DIR" "$GUARD_LOG_DIR"
 
 log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*" >>"$GUARD_LOG"; }
@@ -99,9 +101,7 @@ send_alert() {
         echo "Paused Claude processes (SIGSTOP - frozen, NOT killed):"
         printf '  %-7s %-7s %-26s %s\n' PID RSS_MB REASON COMMAND
         for line in "$@"; do
-            # shellcheck disable=SC2086
-            set -- $line
-            pid="$1"; rss="$2"; reason="$3"; shift 3; cmd="$*"
+            read -r pid rss reason cmd <<<"$line"
             printf '  %-7s %-7s %-26s %s\n' "$pid" "$rss" "$reason" "$(echo "$cmd" | cut -c1-80)"
         done
         echo
@@ -153,11 +153,9 @@ while true; do
     handled=" "
 
     # Rule 1: a single process above the hard ceiling, regardless of free memory.
-    while read -r line; do
-        [ -z "$line" ] && continue
-        # shellcheck disable=SC2086
-        set -- $line
-        pid="$1"; rss="$2"; comm="$3"; shift 3; cmd="$comm $*"
+    while read -r pid rss comm cmd; do
+        [ -z "$pid" ] && continue
+        cmd="$comm $cmd"
         if [ "$rss" -gt "$PROC_HARD_MB" ]; then
             out="$(pause_pid "$pid" "$rss" "proc>${PROC_HARD_MB}MB" "$cmd")" && [ -n "$out" ] && {
                 batch[${#batch[@]}]="$out"
@@ -185,12 +183,10 @@ while true; do
         limit=1
         [ "$press" = crit ] && limit=3
         n=0
-        while read -r line; do
-            [ -z "$line" ] && continue
+        while read -r pid rss comm cmd; do
+            [ -z "$pid" ] && continue
             [ "$n" -ge "$limit" ] && break
-            # shellcheck disable=SC2086
-            set -- $line
-            pid="$1"; rss="$2"; comm="$3"; shift 3; cmd="$comm $*"
+            cmd="$comm $cmd"
             case "$handled" in *" $pid "*) continue ;; esac
             [ -f "$GUARD_PAUSED_DIR/$pid" ] && continue
             out="$(pause_pid "$pid" "$rss" "${press}-mem(${memtag})" "$cmd")" && [ -n "$out" ] && {

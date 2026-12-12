@@ -61,7 +61,11 @@ def main():
 
     host, port = cfg["SMTP_HOST"], int(cfg["SMTP_PORT"])
     user, password = cfg["SMTP_USER"], cfg["SMTP_PASS"]
-    mode = cfg.get("SMTP_SECURITY", "starttls").lower()
+    mode = (cfg.get("SMTP_SECURITY") or "starttls").lower()
+    if mode not in ("starttls", "ssl", "none"):
+        # Anything else used to mean "no encryption", password included.
+        sys.stderr.write("mail NOT configured (SMTP_SECURITY must be starttls, ssl or none)\n")
+        return 3
 
     try:
         if mode == "ssl":
