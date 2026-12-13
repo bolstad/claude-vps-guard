@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-13
+
+### Changed
+
+- Run in a Herdr Core terminal (a tab in the Herdr app), ccx starts the session there without `--hc`,
+  and behind the proxy without `--proxy` when `CCX_PROXY_ENV` is set. Sessions that already run,
+  in tmux too, are attached as they are. Inside tmux nothing changes.
+
+### Added
+
+- `--tmux` and `--no-proxy` turn those defaults off for one call. `CCX_BACKEND=tmux` keeps every
+  session in tmux.
+
 ## [1.14.0] - 2026-12-13
 
 ### Added
@@ -425,7 +438,8 @@ First tagged release. Everything below was developed between 2026-07-18 and
   `low-mem`, some with 8G still available. A value set anyway is now reported as
   ignored rather than dropped silently. The setting works as intended on Linux.
 
-[Unreleased]: https://github.com/bolstad/claude-vps-guard/compare/v1.14.0...HEAD
+[Unreleased]: https://github.com/bolstad/claude-vps-guard/compare/v1.15.0...HEAD
+[1.15.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.13.1...v1.14.0
 [1.13.1]: https://github.com/bolstad/claude-vps-guard/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.12.1...v1.13.0

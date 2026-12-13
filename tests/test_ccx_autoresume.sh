@@ -32,7 +32,7 @@ EOF
 chmod +x "$tmp/claude" "$H/.local/bin/tmux"
 
 ccx() {
-    ( cd "$tmp/work" && env -u TMUX -u CLAUDE_CONFIG_DIR -u CLAUDE_ACCOUNT HOME="$H" \
+    ( cd "$tmp/work" && env -u TMUX -u HC_TERMINAL_ID -u CLAUDE_CONFIG_DIR -u CLAUDE_ACCOUNT HOME="$H" \
         CLAUDE_GUARD_CONFIG=/nonexistent CLAUDE_BIN="$tmp/claude" CCX_NO_WARN=1 \
         CCX_TMUX_SOCKET="$sock" CCX_LEGACY_SOCKET="$legacy" CLAUDE_ACCOUNTS_DIR="$H/.claude-accounts" \
         bash "$here/bin/ccx" "$@" 2>>"$tmp/stderr" )

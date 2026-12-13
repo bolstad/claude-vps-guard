@@ -39,6 +39,7 @@ hand. See [Security](#security) for what it protects and what it does not.
 | `ccx -c <session-id>` | Continue one specific Claude Code conversation by id: finds its directory and account automatically, or jumps to its tmux pane if it is already running. |
 | `ccx <name> --hc` | The same session, account and auto-resume, but as a terminal in [Herdr Core](https://herdr.dev) instead of tmux, so the Herdr apps (iOS among them) can follow and take it over. |
 | `ccx <name> --proxy` | The same session, started with the proxy variables from `guard.conf` in its environment. |
+| `ccx <name> --tmux`, `--no-proxy` | Turn off `--hc` and `--proxy`, which are on by themselves in a Herdr Core terminal. |
 | `ccx ls` | List Claude sessions with memory used per session. |
 | `ccx resumable` | List Claude Code conversations you can resume, across every account, newest first - flags which ones already have a live process attached. |
 | `ccx up` | macOS + Ghostty: reopen every session in one sweep, one tab per session. Attaches to the ones still alive in tmux and recreates the lost ones with `claude --resume`. |
@@ -432,7 +433,14 @@ The variables are all ccx sets. Claude Code and most command line tools follow t
 that ignores them still connects directly, so use a firewall when the traffic *must* take the proxy.
 Keep passwords out of `CCX_PROXY_ENV`: they would be visible in the process list.
 
+In a Herdr Core terminal `--proxy` is on by itself once `CCX_PROXY_ENV` is set, and ccx says so when it
+starts the session. `--no-proxy` turns it off for that call.
+
 ### Herdr Core instead of tmux
+
+Run in a Herdr Core terminal, such as a tab in the Herdr app, `ccx <name>` starts the session there
+without `--hc`. `ccx <name> --tmux` uses tmux for that call, and `CCX_BACKEND=tmux` does for every call. A
+session of that name that already runs in tmux is attached there instead of being started again.
 
 `ccx <name> --hc` (or `CCX_BACKEND=hc` for every call) starts the session as a terminal in
 [Herdr Core](https://herdr.dev) (`hc`) instead of on ccx's tmux server, so the Herdr apps, the iOS
@@ -501,7 +509,7 @@ These are set in the environment of the shell you call `ccx` from:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `CCX_BACKEND` | `tmux` | `hc` starts every session in Herdr Core. |
+| `CCX_BACKEND` | `hc` in a Herdr Core terminal, else `tmux` | `hc` starts every session in Herdr Core, `tmux` every session in tmux. |
 | `CCX_HC_SPACE` | the first | Space in the Herdr app for new sessions, `none` to leave them out. |
 | `CCX_AUTO_RESUME` | `1` | `0` starts a blank conversation unless told otherwise. |
 | `CCX_OPEN_MODE` | `tabs` | `windows` makes `ccx up` open a window per session. |

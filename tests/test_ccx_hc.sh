@@ -321,6 +321,36 @@ check "proxy: nothing started either" "$(cat "$LOG" 2>/dev/null)" "" "RUN"
 reset; echo "t9 0" > "$LIVE/px5"; ARGS=(px5 --hc --proxy); ccx CCX_PROXY_ENV="$P"
 check "proxy: live session, says it changes nothing" "$(cat "$tmp/stderr")" "already running, so --proxy changes nothing" ""
 
+# In a Herdr Core terminal --hc and --proxy are on by themselves, for a new session only.
+auto() { ARGS=("${@:2}"); local e; read -ra e <<<"$1"; ccx HC_TERMINAL_ID=t1 CCX_PROXY_ENV="X_PROXY=1" ${e[@]+"${e[@]}"}; }
+NOTE="so --proxy is on"
+reset; auto "" au1 --fresh
+check "auto: in Herdr Core, behind the proxy" "$(cat "$LOG")" "X_PROXY=1 $here/bin/claude-guarded" ""
+check "auto: says so" "$(cat "$tmp/stderr")" "$NOTE" ""
+: > "$LOG"; : > "$tmp/stderr"; auto "" au1
+check "auto: live session, nothing started" "$(cat "$LOG")" "" "RUN"
+check "auto: live session, no word about the proxy" "$(cat "$tmp/stderr")" "hc attach au1" "proxy"
+reset; auto "" au2 --fresh --no-proxy
+check "auto: --no-proxy" "$(cat "$LOG")" "--name au2 " "X_PROXY"
+reset; auto "CCX_PROXY_ENV=" au3 --fresh
+check "auto: no proxy configured, starts without" "$(cat "$LOG")" "--name au3 " "X_PROXY"
+check "auto: no proxy configured, not claimed" "$(cat "$tmp/stderr")" "" "$NOTE"
+reset; ARGS=(up -n --from /nonexistent); ccx HC_TERMINAL_ID=t1 CCX_PROXY_ENV="X_PROXY=1" >/dev/null
+check "auto: 'ccx up' still works there" "$(cat "$tmp/stderr")" "" "works on tmux sessions only"
+if command -v tmux >/dev/null 2>&1; then
+    T=(tmux -L "ccxhctest$$")
+    for c in "--tmux|" "|CCX_BACKEND=tmux" "|TMUX=/x,1,0"; do
+        reset; auto "${c#*|}" au4 --fresh ${c%%|*} >/dev/null
+        check "auto: stays in tmux with '$c'" "$(cat "$LOG" 2>/dev/null)" "" "RUN"
+        check "auto: option accepted with '$c'" "$(cat "$tmp/stderr")" "" "unknown option"
+        "${T[@]}" kill-session -t =au4 2>/dev/null
+    done
+    "${T[@]}" new-session -d -s au5 "sleep 60"
+    reset; auto "" au5 >/dev/null
+    check "auto: a session already in tmux is not started again" "$(cat "$LOG" 2>/dev/null)" "" "RUN"
+    "${T[@]}" kill-session -t =au5 2>/dev/null
+fi
+
 echo
 [ "$fails" -eq 0 ] && echo "all ok" || echo "$fails failed"
 exit "$fails"

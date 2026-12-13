@@ -19,6 +19,9 @@
 #                                 tmux (see "Herdr Core" below)
 #   ccx <name> --proxy        -> the same, behind the proxy set in guard.conf
 #                                 (see "--proxy" below)
+#                                 Both are on by themselves when ccx is run in a
+#                                 Herdr Core terminal; --tmux and --no-proxy turn
+#                                 them off (see "In a Herdr Core terminal" below)
 #   ccx -c <session-id>      -> new session, auto-named and pointed at the
 #                                 right directory and account, continuing
 #                                 that one conversation ('ccx resumable'
@@ -108,6 +111,12 @@
 # 'ccx up' recreates sessions without it. The variables are all it sets: a
 # program that ignores them still connects directly.
 #
+# In a Herdr Core terminal (a tab in the Herdr app, or 'hc attach'; not tmux
+# inside one) a session is started as with --hc, and as with --proxy when
+# CCX_PROXY_ENV is set. --tmux and --no-proxy turn that off for one call,
+# CCX_BACKEND=tmux keeps every session in tmux. A session of that name that
+# already runs in tmux is attached there, not started again.
+#
 # Environment: CLAUDE_MEMORY_MAX (per-session cap, default 3G on Linux),
 #              CLAUDE_TMUX_SESSION (default session name),
 #              CLAUDE_ACCOUNT (default account), CLAUDE_ACCOUNTS_DIR
@@ -125,7 +134,7 @@ set -u
 
 # Bumped together with the CHANGELOG on every release, so an installed copy can say
 # which version it is ('ccx --version'); 'git describe' only works inside a clone.
-CCX_VERSION="1.14.0"
+CCX_VERSION="1.15.0"
 
 self="${BASH_SOURCE[0]}"
 while [ -L "$self" ]; do
@@ -491,16 +500,26 @@ NO_WARN="${CCX_NO_WARN:-}"
 NEW_ACCOUNT=""
 FRESH=""
 PROXY=""
+NO_PROXY_FLAG=""
 HC_MODE=""
+TMUX_MODE=""
 [ "${CCX_BACKEND:-tmux}" = hc ] && HC_MODE=1
 while [ $# -gt 0 ]; do
     case "$1" in
         --hc)
-            HC_MODE=1
+            HC_MODE=1 TMUX_MODE=""
+            shift
+            ;;
+        --tmux)
+            HC_MODE="" TMUX_MODE=1
             shift
             ;;
         --proxy)
             PROXY=1
+            shift
+            ;;
+        --no-proxy)
+            PROXY=no
             shift
             ;;
         -V|--version)
@@ -595,10 +614,31 @@ done
 case "$PROXY$SESSION" in
     1ls|1resumable|1save|1up|1open|1doctor|1snapshots) usage_error "--proxy has no effect on 'ccx $SESSION'" ;;
 esac
+[ "$PROXY" = no ] && PROXY="" NO_PROXY_FLAG=1
+
+# In a Herdr Core terminal --hc and --proxy are the default (see the header).
+# HC_TERMINAL_ID is only inherited inside tmux, so it says nothing there.
+herdr_defaults() {
+    [ -n "${HC_TERMINAL_ID:-}" ] && [ -z "${TMUX:-}" ] || return 0
+    case "$SESSION" in save|up|open|doctor|snapshots|_attach) return 0 ;; esac
+    if [ -z "$PROXY$NO_PROXY_FLAG" ] && [ -n "$CCX_PROXY_ENV" ]; then PROXY=auto; fi
+    [ -z "$HC_MODE$TMUX_MODE${CCX_BACKEND:-}" ] && command -v "$HC_BIN" >/dev/null 2>&1 || return 0
+    # Running in tmux under this name already: attach there, as without --hc.
+    if [ -n "$SESSION" ] || [ -z "$CONTINUE_ID" ]; then
+        session_socket "${SESSION:-${CLAUDE_TMUX_SESSION:-claude}}" >/dev/null && return 0
+    fi
+    HC_MODE=1
+}
+
+# Said when a session is started, since nobody asked for the proxy by name.
+say_auto_proxy() {
+    [ "$PROXY" = auto ] || return 0
+    echo "ccx: in a Herdr Core terminal, so --proxy is on. Without it: --no-proxy" >&2
+}
 
 # proxy_too_late [name]: called before attaching to a session that already runs.
 proxy_too_late() {
-    [ -n "$PROXY" ] || return 0
+    [ "$PROXY" = 1 ] || return 0
     echo "ccx: '${1:-${SESSION}}' is already running, so --proxy changes nothing. End it (/exit) and run ccx again." >&2
     [ -t 2 ] && sleep "${CCX_HC_PAUSE:-2}"
     return 0
@@ -869,6 +909,7 @@ if [ "$SESSION" = "resumable" ]; then
     exit 0
 fi
 
+herdr_defaults
 if [ -n "$HC_MODE" ]; then
     case "$SESSION" in
         save|up|open|doctor|snapshots|_attach)
@@ -1386,6 +1427,7 @@ if [ -n "$HC_MODE" ]; then
         confirm_new_account
         mkdir -p "$CLAUDE_CONFIG_DIR"
     fi
+    say_auto_proxy
     HC_CLAUDE=("$GUARD_BIN_DIR/claude-guarded")
     RECORD_ID="$CONTINUE_ID"
     if [ -n "$CONTINUE_ID" ]; then HC_CLAUDE+=(--resume "$CONTINUE_ID")
@@ -1448,6 +1490,8 @@ if ! server_can_read "$CCX_SOCKET" "$_probe_dir"; then
              "Fix: ccx save, end the sessions with /exit, then run ccx up from Ghostty." \
              "Diagnose: ccx doctor"
 fi
+
+say_auto_proxy
 
 # A new session does not inherit this shell's environment: it starts from the
 # tmux *server's*, refreshed only for the variables in 'update-environment'.
