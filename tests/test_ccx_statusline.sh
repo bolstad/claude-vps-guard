@@ -39,4 +39,25 @@ out="$(run TMUX=/tmp/s,1,0 FAKE_STATUS_LEFT='[#S]' FAKE_ACCOUNT='' CLAUDE_CONFIG
 check "i annan tmux visas maskin" "$out" "studio" ""
 check "i annan tmux visas konto" "$out" "atdt" ""
 
+# Weekly quota against the time gone of the 7-day window.
+week() { # used percentage, seconds until reset
+    json='{"model":{"display_name":"Opus"},"workspace":{"current_dir":"/tmp/proj"},"rate_limits":{"five_hour":{"used_percentage":99,"resets_at":1},"seven_day":{"used_percentage":'"$1"',"resets_at":'"$(( $(date +%s) + $2 ))"'}}}'
+}
+week 40 302400
+check "under takten: 40 % efter halva veckan" "$(run TMUX=)" "week ████░┃░░░░░ 40% · pace 80%" "99%"
+week 62.5 302400
+check "över takten: 62,5 % efter halva veckan" "$(run TMUX=)" "week █████┃█░░░░ 63% · pace 125%" ""
+check "decimaler tål svensk locale" "$(run TMUX= LC_ALL=sv_SE.UTF-8)" "pace 125%" ""
+week 100 60
+check "full kvot sista minuten" "$(run TMUX=)" "week ██████████┃ 100% · pace 100%" ""
+week 3 604000
+check "veckans första minuter: ingen takt" "$(run TMUX=)" "week ┃░░░░░░░░░░ 3%" "pace"
+week 40 -60
+check "passerat fönster visas inte" "$(run TMUX=)" "Opus" "week"
+week 40 302400; json="$(printf '%s' "$json" | sed 's/[,{]/&\
+  /g')"
+check "JSON på flera rader" "$(run TMUX=)" "pace 80%" ""
+json='{"model":{"display_name":"Opus"},"rate_limits":{"five_hour":{"used_percentage":23,"resets_at":9999999999}}}'
+check "utan veckofönster visas inget" "$(run TMUX=)" "Opus" "week"
+
 [ "$fails" -eq 0 ] && echo "alla ok" || { echo "$fails fel"; exit 1; }

@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-13
+
+### Added
+
+- `ccx-statusline` shows the weekly quota against the time gone of the 7-day window, as a bar with a
+  marker for now, and the pace: the share of the quota the week so far allows that is already used.
+
 ## [1.13.1] - 2026-12-12
 
 Security audit of 1.13.0. No remote attack was found; the fixes are about odd input, misspelt options
@@ -418,7 +425,8 @@ First tagged release. Everything below was developed between 2026-07-18 and
   `low-mem`, some with 8G still available. A value set anyway is now reported as
   ignored rather than dropped silently. The setting works as intended on Linux.
 
-[Unreleased]: https://github.com/bolstad/claude-vps-guard/compare/v1.13.1...HEAD
+[Unreleased]: https://github.com/bolstad/claude-vps-guard/compare/v1.14.0...HEAD
+[1.14.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.13.1...v1.14.0
 [1.13.1]: https://github.com/bolstad/claude-vps-guard/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/bolstad/claude-vps-guard/compare/v1.12.1...v1.13.0
 [1.12.1]: https://github.com/bolstad/claude-vps-guard/compare/v1.12.0...v1.12.1

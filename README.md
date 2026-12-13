@@ -46,7 +46,7 @@ hand. See [Security](#security) for what it protects and what it does not.
 | `ccx --version` | Print the version of the installed copy, so you can tell which machines have been upgraded. |
 | `ccx snapshots` | List the daily snapshots of the session list, the safety net if the list itself gets replaced. |
 | `ccx doctor` | Check that the tmux server can read a directory; explains the misleading "low max file descriptors" crash on macOS. |
-| `ccx-statusline` | Machine, account, model and directory in Claude Code's own status line. |
+| `ccx-statusline` | Machine, account, model, directory and weekly quota pace in Claude Code's own status line. |
 | `claude-guard` | Inspect the watchdog, see and release paused processes, control the service. |
 
 ### Two layers of protection
@@ -305,6 +305,17 @@ followed by the account, model and directory. Add to `~/.claude/settings.json` (
 ```json
 "statusLine": {"type": "command", "command": "~/.local/bin/ccx-statusline"}
 ```
+
+Last comes the weekly quota, when Claude Code reports one (claude.ai subscriptions, after the
+session's first response):
+
+```
+week ████░┃░░░░░ 40% · pace 80%
+```
+
+The blocks are the quota used and the line is how far into the 7-day window you are. Pace is the
+first divided by the second: here half the week is gone and 40% is used, so 80% of what the week so
+far allows. Above 100% (yellow, red above 120%) the quota runs out before it resets.
 
 The list comes from `ccx save`, which records every running session - name, account, working
 directory and Claude Code conversation id - in `~/.cache/claude-vps-guard/ccx-sessions.tsv`. `ccx

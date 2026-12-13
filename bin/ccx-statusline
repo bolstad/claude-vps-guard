@@ -9,7 +9,7 @@
 #   "statusLine": {"type": "command", "command": "~/.local/bin/ccx-statusline"}
 #
 # Reads Claude Code's JSON on stdin and prints one line: host, account, model,
-# directory. The account is the CLAUDE_CONFIG_DIR Claude Code runs with, which
+# directory, weekly quota. The account is the CLAUDE_CONFIG_DIR Claude Code runs with, which
 # this script inherits ("default" without one).
 # No jq: the fields are flat strings, read the same way ccx reads session files.
 set -u
@@ -28,6 +28,36 @@ GUARD_BIN_DIR="$(cd "$(dirname "$self")" && pwd)"
 
 input="$(cat)"
 field() { printf '%s' "$input" | grep -o "\"$1\": *\"[^\"]*\"" | head -1 | sed 's/^[^:]*: *"//; s/"$//'; }
+
+# week_segment: the weekly quota against the time gone of its 7-day window.
+#   week ████░┃░░░░░ 40% · pace 80%
+# The blocks are quota used and the line is where the week is now. Pace is used
+# divided by elapsed: 100% spends the quota exactly at the reset, more runs out
+# early. It is left out for the first 1% of the week, where it is only noise.
+# Prints nothing when Claude Code sends no weekly window (API login, or before
+# the session's first response) or one that has already been reset.
+week_segment() {
+    local week used reset
+    week="$(printf '%s' "$input" | tr -d '\n' | grep -o '"seven_day": *{[^}]*}' | head -1)"
+    used="$(printf '%s' "$week" | sed -n 's/.*"used_percentage": *\([0-9.]*\).*/\1/p')"
+    reset="$(printf '%s' "$week" | sed -n 's/.*"resets_at": *\([0-9]*\).*/\1/p')"
+    [ -n "$used" ] && [ -n "$reset" ] || return 0
+    LC_ALL=C awk -v used="$used" -v reset="$reset" -v now="$(date +%s)" 'BEGIN {
+        left = reset - now
+        if (left <= 0) exit
+        gone = 100 * (1 - left / 604800)
+        if (gone < 0) gone = 0
+        fill = int(used / 10 + 0.5); mark = int(gone / 10 + 0.5)
+        for (i = 0; i <= 10; i++) {
+            if (i == mark) bar = bar "┃"
+            if (i < 10) bar = bar (i < fill ? "█" : "░")
+        }
+        pace = gone >= 1 ? int(100 * used / gone + 0.5) : 0
+        colour = pace > 120 ? 31 : pace > 100 ? 33 : 32
+        printf "week \033[%dm%s\033[0m %d%%", colour, bar, int(used + 0.5)
+        if (gone >= 1) printf " · \033[%dmpace %d%%\033[0m", colour, pace
+    }'
+}
 
 # Same palette and pick as host_label_color in ccx, as 256-colour numbers.
 color="${CCX_HOST_COLOR:-}"
@@ -79,4 +109,6 @@ if [ "$show_acct" = 1 ]; then
 fi
 [ -n "$model" ] && printf '%s%s' "$sep" "$model"
 [ -n "$dir" ] && printf ' \033[2m%s\033[0m' "$dir"
+week="$(week_segment)"
+[ -n "$week" ] && printf '  %s' "$week"
 printf '\n'
