@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.15.1] - 2026-12-21
+
+### Fixed
+
+- A session started from a tab in the Herdr app landed in the app's first space when the app ran on
+  another machine (viewing this machine's Herdr Core remotely), because `herdr-app` here could not
+  find the tab. ccx now uses the space label of the hc terminal it is run in, if the app still has
+  that space, before falling back to the first.
+
 ## [1.15.0] - 2026-12-13
 
 ### Changed

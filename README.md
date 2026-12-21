@@ -453,8 +453,10 @@ another in `~/.config/herdr-core/config.toml`, for example `detach_key = "ctrl+q
 are accepted, and `ctrl+_` is Claude Code's undo). The account and `PATH`
 are handed to the terminal explicitly, because it starts from the Herdr Core server's environment.
 
-The Herdr app only shows terminals that belong to one of its spaces, so a new session is put in the
-app's first space, in a tab of its own. `CCX_HC_SPACE` picks another space by name or id, and
+The Herdr app only shows terminals that belong to one of its spaces, so a new session is put in a
+tab of its own in the space of the terminal ccx is run in, read from that terminal's label in Herdr
+Core, which also works when the app runs on another machine. Outside one, it goes in the app's
+first space. `CCX_HC_SPACE` picks another space by name or id, and
 `CCX_HC_SPACE=none` leaves the session out of the app (`hc ls` still lists it). Closing the tab,
 pane or space in the app ends the session; detach instead. A session started from inside another hc
 terminal is independent of it (`--no-parent`) and keeps running when that terminal ends. Run in a
@@ -510,7 +512,7 @@ These are set in the environment of the shell you call `ccx` from:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `CCX_BACKEND` | `hc` in a Herdr Core terminal, else `tmux` | `hc` starts every session in Herdr Core, `tmux` every session in tmux. |
-| `CCX_HC_SPACE` | the first | Space in the Herdr app for new sessions, `none` to leave them out. |
+| `CCX_HC_SPACE` | the caller's, else the first | Space in the Herdr app for new sessions, `none` to leave them out. |
 | `CCX_AUTO_RESUME` | `1` | `0` starts a blank conversation unless told otherwise. |
 | `CCX_OPEN_MODE` | `tabs` | `windows` makes `ccx up` open a window per session. |
 | `CCX_SNAPSHOT_KEEP_DAYS` | `30` | Days the daily snapshots are kept. |

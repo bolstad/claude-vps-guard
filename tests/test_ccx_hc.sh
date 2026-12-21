@@ -19,7 +19,10 @@ cat > "$H/.local/bin/hc" <<EOF
 find_t() { for f in "$LIVE"/*; do [ -e "\$f" ] || continue; read -r a p < "\$f"
     if [ "\$(basename "\$f")" = "\$1" ] || [ "\$a" = "\$1" ]; then echo "\$(basename "\$f") \$a \$p"; return 0; fi; done; return 1; }
 case "\$1" in
-    get) if t="\$(find_t "\$2")"; then set -- \$t
+    get) # The caller's terminal t1 carries the space in \$tmp/herelabel, when that exists.
+         if [ "\$2" = t1 ] && [ -e "$tmp/herelabel" ]; then
+             echo '{"address":"t1","name":"shell","state":"live","pid":'"\$(cut -d' ' -f2 "$LIVE/shell1" 2>/dev/null || echo 0)"',"labels":{"herdr.space":"'"\$(cat "$tmp/herelabel")"'"}}'; exit 0; fi
+         if t="\$(find_t "\$2")"; then set -- \$t
              echo '{"address":"'"\$2"'","name":"'"\$1"'",'"\$(cat "$tmp/records" 2>/dev/null)"'"state":"live","pid":'"\${3:-0}"',"labels":{'"\$(grep -q -- "--name \$1 .*--label herdr.space=" "$LOG" 2>/dev/null && echo '"herdr.space":"sp11aa"')"'}}'; exit 0; fi
          echo '{"error":{"kind":"not_found"}}'; exit 3 ;;
     ls)  out=""; for f in "$LIVE"/*; do [ -e "\$f" ] || continue; read -r a p < "\$f"
@@ -221,6 +224,17 @@ reset; out="$(in_tty "HC_TERMINAL_ID=t1 TMUX=/x,1,0" "tab3 --hc --fresh")"
 check "in tmux with a leaked HC_TERMINAL_ID: attached" "$(cat "$LOG")" "ATTACH tab3" "APP"
 reset; out="$(in_tty "" "tab4 --hc --fresh")"
 check "outside the app: attached as before" "$(cat "$LOG")" "ATTACH tab4" "APP"
+
+# 17b. When herdr-app here cannot find the tab (the app runs on another machine
+#      and shows this core remotely), the session goes in the caller's own space,
+#      read from its label in the core, if the app still has that space.
+reset; echo sp22bb > "$tmp/herelabel"; out="$(in_tty HC_TERMINAL_ID=t1 "lab1 --hc --fresh")"
+check "caller's space: from its label" "$(cat "$LOG")" "--label herdr.space=sp22bb -- env" "sp11aa"
+reset; echo spGONE > "$tmp/herelabel"; out="$(in_tty HC_TERMINAL_ID=t1 "lab2 --hc --fresh")"
+check "caller's space: a stale label falls back to the first" "$(cat "$LOG")" "--label herdr.space=sp11aa -- env" "spGONE"
+reset; echo sp22bb > "$tmp/herelabel"; out="$(in_tty "HC_TERMINAL_ID=t1 CCX_HC_SPACE=main" "lab3 --hc --fresh")"
+check "caller's space: a chosen space wins" "$(cat "$LOG")" "--label herdr.space=sp11aa -- env" "sp22bb"
+rm -f "$tmp/herelabel"
 
 # 18. A new session started from an idle shell in an app tab takes over that
 #     tab: started in it, then the shell's pane is closed.
