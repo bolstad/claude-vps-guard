@@ -117,7 +117,7 @@ check() { # name, output, must-contain, must-not-contain
 # 1. New name: started in hc with the account, a --session-id, and recorded.
 reset; run proj -a acme --hc
 out="$(cat "$LOG")"
-check "new: hc run with name and cwd" "$out" "RUN run --bg --no-parent --name proj --cwd $tmp/work -- env PATH=" ""
+check "new: hc run with name and cwd" "$out" "RUN run --bg --no-parent --name proj --cwd $tmp/work -- env -u TMUX " ""
 check "new: not a child of the terminal ccx runs in" "${out%% -- *} " " --no-parent " ""
 check "new: account handed over" "$out" "CLAUDE_CONFIG_DIR=$H/.claude-accounts/acme $here/bin/claude-guarded --session-id " "--resume"
 id="$(sed -n 's/.*--session-id \([0-9a-f-]*\).*/\1/p' <<<"$out")"
@@ -152,7 +152,7 @@ check "name: says so" "$(cat "$tmp/stderr")" "using 'mitt-projekt'" ""
 
 # 6. No account: CLAUDE_CONFIG_DIR is removed, not inherited from the core.
 reset; run solo --hc --fresh
-check "no account: env -u CLAUDE_CONFIG_DIR" "$(cat "$LOG")" "-- env -u CLAUDE_CONFIG_DIR PATH=" "CLAUDE_CONFIG_DIR=/"
+check "no account: env -u CLAUDE_CONFIG_DIR" "$(cat "$LOG")" " -u CLAUDE_CONFIG_DIR PATH=" "CLAUDE_CONFIG_DIR=/"
 
 # 7. CCX_BACKEND=hc does the same as --hc.
 reset; ARGS=(viaenv --fresh); ccx CCX_BACKEND=hc
@@ -171,7 +171,7 @@ check "up --hc: refused" "$(cat "$tmp/stderr")" "works on tmux sessions only" ""
 reset
 mkdir -p "$H/.config/herdr-core"
 printf 'detach_key = "ctrl+q"\n' > "$H/.config/herdr-core/config.toml"
-line="cd $(printf %q "$tmp/work") && env -u TMUX -u HC_TERMINAL_ID -u CLAUDE_CONFIG_DIR -u CLAUDE_ACCOUNT -u CCX_BACKEND -u XDG_CONFIG_HOME HOME=$(printf %q "$H") CLAUDE_GUARD_CONFIG=/nonexistent CCX_NO_WARN=1 CCX_HC_PAUSE=0 CLAUDE_ACCOUNTS_DIR=$(printf %q "$H/.claude-accounts") bash $(printf %q "$here/bin/ccx") tty --hc --fresh"
+line="cd $(printf %q "$tmp/work") && env -u TMUX -u HC_TERMINAL_ID -u CLAUDE_CONFIG_DIR -u CLAUDE_ACCOUNT -u CCX_BACKEND -u XDG_CONFIG_HOME HOME=$(printf %q "$H") CLAUDE_GUARD_CONFIG=/nonexistent CCX_NO_WARN=1 CCX_HC_PAUSE=0 CCX_TMUX_SOCKET=ccxhctest$$ CCX_LEGACY_SOCKET=ccxhctestl$$ CLAUDE_ACCOUNTS_DIR=$(printf %q "$H/.claude-accounts") bash $(printf %q "$here/bin/ccx") tty --hc --fresh"
 if script -q /dev/null true </dev/null >/dev/null 2>&1; then
     out="$(script -q /dev/null bash -c "$line" </dev/null 2>&1)"          # BSD/macOS
 else
@@ -238,8 +238,8 @@ rm -f "$tmp/herelabel"
 
 # 18. A new session started from an idle shell in an app tab takes over that
 #     tab: started in it, then the shell's pane is closed.
-in_tab() { # code run in the shell before ccx, arguments
-    local l="${line/HOME=/HC_TERMINAL_ID=t1 HOME=}"; l="${l% tty --hc --fresh} $2"
+in_tab() { # code run in the shell before ccx, arguments, extra environment
+    local l="${line/HOME=/HC_TERMINAL_ID=t1 ${3:-} HOME=}"; l="${l% tty --hc --fresh} $2"
     l="echo t1 \$\$ > $(printf %q "$LIVE/shell1"); $1 $l; true"
     if script -q /dev/null true </dev/null >/dev/null 2>&1; then script -q /dev/null bash -c "$l" </dev/null 2>&1
     else script -qec "bash -c $(printf %q "$l")" /dev/null </dev/null 2>&1; fi
@@ -274,7 +274,30 @@ reset; in_tab "" "nam5 --hc --fresh" >/dev/null
 check "tab name: the person's own name is kept" "$(cat "$LOG")" "pane.close" "tab.rename"
 reset; in_tty HC_TERMINAL_ID=t1 "nam6 --hc --fresh" >/dev/null
 check "tab name: kept on its own tab too" "$(cat "$LOG")" "pane.focus" "tab.rename"
-rm -f "$tmp/tabname" "$SPACES"
+rm -f "$tmp/tabname"
+
+# 20. A core (re)started from inside tmux or Claude Code hands their variables to
+#     every terminal. ccx typed in an app tab is then not in tmux, whatever TMUX
+#     says: the tab's own program is one of its ancestors.
+reset; in_tab "" "leak1 --fresh" "TMUX=/x,1,0 TMUX_PANE=%0" >/dev/null & w=$!
+for _ in $(seq 40); do kill -0 "$w" 2>/dev/null || break; sleep 0.2; done
+tmux -L "ccxhctest$$" kill-server 2>/dev/null; wait "$w"
+check "leaked TMUX: still Herdr Core, in this tab" "$(cat "$LOG" 2>/dev/null)" "--name leak1 --cwd $tmp/work --label herdr.space=sp22bb --label herdr.tab=tbNEW" ""
+check "leaked TMUX: the tab is named" "$(cat "$LOG" 2>/dev/null)" 'APP do tab.rename {"id":"tbNEW","name":"leak1"}' ""
+check "leaked session variables: not passed on" "$(cat "$LOG" 2>/dev/null)" "-u CLAUDE_CODE_SESSION_ID" ""
+if command -v tmux >/dev/null 2>&1; then
+    # 21. A session kept in tmux, attached in an app tab: that tab is named too.
+    reset; in_tab "" "tmx1 --fresh --tmux" >/dev/null & w=$!
+    for _ in $(seq 50); do grep -q tab.rename "$LOG" 2>/dev/null && break; sleep 0.2; done
+    check "tmux session in an app tab: tab named" "$(cat "$LOG" 2>/dev/null)" 'APP do tab.rename {"id":"tbNEW","name":"tmx1"}' "RUN"
+    tmux -L "ccxhctest$$" kill-session -t =tmx1 2>/dev/null; wait "$w"
+    tmux -L "ccxhctest$$" new-session -d -s tmx2 "sleep 20"
+    reset; in_tab "" "tmx2" >/dev/null & w=$!
+    for _ in $(seq 50); do grep -q tab.rename "$LOG" 2>/dev/null && break; sleep 0.2; done
+    check "tmux session already running: tab named" "$(cat "$LOG" 2>/dev/null)" 'APP do tab.rename {"id":"tbNEW","name":"tmx2"}' "RUN"
+    tmux -L "ccxhctest$$" kill-session -t =tmx2 2>/dev/null; wait "$w"
+fi
+rm -f "$SPACES"
 
 # 11-15 need tmux for 'ccx save'/'up' (they read tmux too).
 if command -v tmux >/dev/null 2>&1; then

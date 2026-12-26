@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.15.2] - 2026-12-26
+
+### Fixed
+
+- After Herdr Core was restarted from inside a tmux session, every new terminal inherited `TMUX`, so
+  ccx in a Herdr tab took itself to be in tmux: sessions started in tmux instead of Herdr Core, and
+  their tabs kept a number for a name. ccx now ignores a `TMUX` that is not its own.
+- A session started in Herdr Core no longer inherits the variables of the Claude Code session the
+  core happened to be restarted from.
+- A tmux session attached in a tab of the Herdr app (`--tmux`, or already running) names that tab.
+
 ## [1.15.1] - 2026-12-21
 
 ### Fixed

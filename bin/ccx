@@ -135,7 +135,7 @@ set -u
 
 # Bumped together with the CHANGELOG on every release, so an installed copy can say
 # which version it is ('ccx --version'); 'git describe' only works inside a clone.
-CCX_VERSION="1.15.1"
+CCX_VERSION="1.15.2"
 
 self="${BASH_SOURCE[0]}"
 while [ -L "$self" ]; do
@@ -355,6 +355,23 @@ hc_detach_key() {
     printf '%s' "${k:-ctrl+\\}"
 }
 
+# hc_drop_leaked_tmux: a core (re)started from inside tmux hands TMUX to every
+# terminal it opens, and ccx typed there would think it is in tmux. It is not
+# when the hc terminal's own program is an ancestor: a tmux server is nobody's
+# child, so inside real tmux the walk up never reaches it.
+hc_drop_leaked_tmux() {
+    [ -n "${HC_TERMINAL_ID:-}" ] && [ -n "${TMUX:-}" ] || return 0
+    command -v "$HC_BIN" >/dev/null 2>&1 || return 0
+    local pid p="$$"
+    pid="$("$HC_BIN" get "$HC_TERMINAL_ID" --json 2>/dev/null | grep -o '"pid":[0-9]*' | tail -1 | cut -d: -f2)"
+    [ "${pid:-0}" -gt 1 ] || return 0
+    while [ "${p:-0}" -gt 1 ]; do
+        if [ "$p" = "$pid" ]; then unset TMUX TMUX_PANE; return 0; fi
+        p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"
+    done
+    return 0
+}
+
 # hc_panes: the app's panes as 'space<TAB>tab<TAB>pane<TAB>terminal<TAB>tab name'
 # lines. An unnamed tab's name is its number.
 hc_panes() {
@@ -374,14 +391,18 @@ hc_address() {
     "$HC_BIN" get "$1" --json 2>/dev/null | grep -o '"address":"[^"]*"' | head -1 | cut -d'"' -f4
 }
 
-# hc_name_tab <name>: name the app tab the session is in after it, so tabs can
-# be told apart. A tab the person has named (anything but its number) is left
+# hc_name_tab <name> [address]: name the app tab the session is in after it, so
+# tabs can be told apart. The address is that of the terminal showing it, when
+# that is not an hc terminal called <name> (a tmux session attached in a tab). A tab the person has named (anything but its number) is left
 # alone. The app makes the tab a moment after the session starts, so wait a bit.
 hc_name_tab() {
     command -v herdr-app >/dev/null 2>&1 || return 0
-    local addr line i tab name
-    "$HC_BIN" get "$1" --json 2>/dev/null | grep -q '"herdr.space":"' || return 0
-    addr="$(hc_address "$1")"
+    local addr="${2:-}" line i tab name
+    case "$1" in *[\"\\]*) return 0 ;; esac
+    if [ -z "$addr" ]; then
+        "$HC_BIN" get "$1" --json 2>/dev/null | grep -q '"herdr.space":"' || return 0
+        addr="$(hc_address "$1")"
+    fi
     for i in 1 2 3 4 5 6 7 8 9 10; do
         line="$(hc_panes | awk -F'\t' -v t="$addr" '$4 == t { print; exit }')"
         [ -n "$line" ] && break
@@ -392,6 +413,13 @@ hc_name_tab() {
     case "$name" in ''|*[!0-9]*) return 0 ;; esac
     herdr-app do tab.rename "{\"id\":\"$tab\",\"name\":\"$1\"}" >/dev/null 2>&1
     return 0
+}
+
+# hc_name_this_tab <name>: ccx is about to attach tmux session <name> in this
+# terminal. If that is a tab in the Herdr app, name the tab, in the background.
+hc_name_this_tab() {
+    [ -t 1 ] && [ -n "${HC_TERMINAL_ID:-}" ] && [ -z "${TMUX:-}" ] || return 0
+    ( trap '' HUP; hc_name_tab "$1" "$HC_TERMINAL_ID" ) </dev/null >/dev/null 2>&1 &
 }
 
 # hc_find_tab: may a new session take over the app tab ccx is run in? Only
@@ -920,6 +948,7 @@ if [ "$SESSION" = "resumable" ]; then
     exit 0
 fi
 
+hc_drop_leaked_tmux
 herdr_defaults
 if [ -n "$HC_MODE" ]; then
     case "$SESSION" in
@@ -1311,6 +1340,7 @@ if [ -z "$CONTINUE_ID" ] && [ -z "$RESUME" ] && [ -z "$FRESH" ] && [ "${CCX_AUTO
                 if [ -n "$_target" ] && "${TMUX_CMD[@]}" has-session -t "$_target" 2>/dev/null; then
                     echo "ccx: '$_name' last ran conversation ${_sid:0:8}…, which is open in tmux '${_target%%:*}' - attaching there." >&2
                     proxy_too_late "${_target%%:*}"
+                    hc_name_this_tab "${_target%%:*}"
                     exec "${TMUX_CMD[@]}" attach -t "$_target"
                 fi
                 _hcn="$(hc_name_of_pid "$(cut -d "$TAB" -f4 <<<"$_hit")")"
@@ -1345,6 +1375,7 @@ if [ -n "$CONTINUE_ID" ] && [ -z "$AUTO_RESUMED" ]; then
         tmux_target="$(cut -d "$TAB" -f5 <<<"$live")"
         if [ -n "$tmux_target" ] && "${TMUX_CMD[@]}" has-session -t "$tmux_target" 2>/dev/null; then
             proxy_too_late "${tmux_target%%:*}"
+            hc_name_this_tab "${tmux_target%%:*}"
             exec "${TMUX_CMD[@]}" attach -t "$tmux_target"
         fi
         hcn="$(hc_name_of_pid "$pid")"
@@ -1449,10 +1480,17 @@ if [ -n "$HC_MODE" ]; then
     fi
     # The terminal starts from the core's environment, not this shell's, so
     # the account (or its absence) and PATH are handed over explicitly.
+    # A core (re)started from inside tmux or a Claude Code session also has
+    # that session's own variables, which a new session must not inherit.
+    HC_ENV=(env)
+    for _v in TMUX TMUX_PANE CLAUDECODE CLAUDE_PID CLAUDE_EFFORT CLAUDE_CODE_CHILD_SESSION \
+        CLAUDE_CODE_CHILD_NOTES_DIR CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_EXECPATH CLAUDE_CODE_MESSAGING_SOCKET \
+        CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CODE_SESSION_ID \
+        CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS; do HC_ENV+=(-u "$_v"); done
     if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
-        HC_ENV=(env "PATH=$PATH" "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR")
+        HC_ENV+=("PATH=$PATH" "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR")
     else
-        HC_ENV=(env -u CLAUDE_CONFIG_DIR "PATH=$PATH")
+        HC_ENV+=(-u CLAUDE_CONFIG_DIR "PATH=$PATH")
     fi
     HC_ENV+=(${PROXY_ENV[@]+"${PROXY_ENV[@]}"})
     HC_LABEL=()
@@ -1476,6 +1514,7 @@ fi
 
 if existing_sock="$(session_socket "$SESSION")"; then
     proxy_too_late
+    hc_name_this_tab "$SESSION"
     if [ "$existing_sock" = default ]; then exec tmux attach -t "=$SESSION"; fi
     if [ "$existing_sock" = "$CCX_SOCKET" ]; then apply_host_label "$CCX_SOCKET"; apply_scroll "$CCX_SOCKET"; fi
     exec tmux -L "$existing_sock" attach -t "=$SESSION"
@@ -1554,4 +1593,5 @@ registry_put "$SESSION" "$(account_of_dir "${CLAUDE_CONFIG_DIR:-}")" "${FOUND_CW
 # ssh is never mistaken for a local one. Scrolling for the session's later panes.
 apply_host_label "$CCX_SOCKET"
 apply_scroll "$CCX_SOCKET"
+hc_name_this_tab "$SESSION"
 exec "${TMUX_CMD[@]}" attach -t "=$SESSION"
