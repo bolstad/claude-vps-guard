@@ -59,6 +59,26 @@ week_segment() {
     }'
 }
 
+# save_quota: keep the quota figures in quota/<account>.json in the state
+# directory, so a script can read what the status line shows. Claude Code hands
+# them to the status line only. "at" is when they were seen: check it, the file
+# stands still when no session runs. Never disturbs the line itself.
+save_quota() {
+    local flat acct="$1" dir="$GUARD_STATE_DIR/quota" tmp
+    flat="$(printf '%s' "$input" | tr -d '\n')"
+    window() {
+        printf '%s' "$flat" | grep -o "\"$1\": *{[^}]*}" | head -1 | sed -n \
+            -e 's/.*"used_percentage": *\([0-9.]*\).*"resets_at": *\([0-9]*\).*/{"used_percentage": \1, "resets_at": \2}/p' \
+            -e 't' -e 's/.*"resets_at": *\([0-9]*\).*"used_percentage": *\([0-9.]*\).*/{"used_percentage": \2, "resets_at": \1}/p'
+    }
+    local week five
+    week="$(window seven_day)"; five="$(window five_hour)"
+    [ -n "$week" ] || return 0
+    mkdir -p "$dir" && tmp="$(mktemp "$dir/.$acct.XXXXXX")" || return 0
+    printf '{"account": "%s", "at": %s, "five_hour": %s, "seven_day": %s}\n' \
+        "$acct" "$(date +%s)" "${five:-null}" "$week" > "$tmp" && mv -f "$tmp" "$dir/$acct.json" || rm -f "$tmp"
+}
+
 # Same palette and pick as host_label_color in ccx, as 256-colour numbers.
 color="${CCX_HOST_COLOR:-}"
 if [ -z "$color" ]; then
@@ -112,3 +132,4 @@ fi
 week="$(week_segment)"
 [ -n "$week" ] && printf '  %s' "$week"
 printf '\n'
+save_quota "$acct" 2>/dev/null

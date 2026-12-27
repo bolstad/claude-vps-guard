@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-27
+
+### Added
+
+- `ccx-statusline` keeps the weekly and 5-hour quota it was handed in
+  `~/.cache/claude-vps-guard/quota/<account>.json`, with the time they were seen, so a script can
+  pace itself on what the status line shows.
+
 ## [1.15.2] - 2026-12-26
 
 ### Fixed

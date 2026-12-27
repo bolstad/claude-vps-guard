@@ -318,6 +318,10 @@ The blocks are the quota used and the line is how far into the 7-day window you 
 first divided by the second: here half the week is gone and 40% is used, so 80% of what the week so
 far allows. Above 100% (yellow, red above 120%) the quota runs out before it resets.
 
+Scripts can read the same figures, and those of the 5-hour window, in
+`~/.cache/claude-vps-guard/quota/<account>.json`. The file is written when a session draws its status
+line, so check `at` (Unix time) before trusting it.
+
 The list comes from `ccx save`, which records every running session - name, account, working
 directory and Claude Code conversation id - in `~/.cache/claude-vps-guard/ccx-sessions.tsv`. `ccx
 up` saves first, so after Ghostty dies it can restore straight from the live tmux server. The

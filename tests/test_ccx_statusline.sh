@@ -5,6 +5,7 @@
 set -u
 here="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+export CLAUDE_GUARD_STATE_DIR="$tmp/state"   # never write to the real cache
 fails=0
 json='{"model":{"display_name":"Opus"},"workspace":{"current_dir":"/tmp/proj"}}'
 
@@ -59,5 +60,26 @@ week 40 302400; json="$(printf '%s' "$json" | sed 's/[,{]/&\
 check "JSON på flera rader" "$(run TMUX=)" "pace 80%" ""
 json='{"model":{"display_name":"Opus"},"rate_limits":{"five_hour":{"used_percentage":23,"resets_at":9999999999}}}'
 check "utan veckofönster visas inget" "$(run TMUX=)" "Opus" "week"
+
+# The same figures are kept in a file per account, for scripts.
+quota="$tmp/state/quota/atdt.json"
+as_atdt() { run TMUX= CLAUDE_CONFIG_DIR=/x/.claude-accounts/atdt; }
+has() { # name, python condition on q
+    if python3 -c 'import json,sys,time; q=json.load(open(sys.argv[1])); sys.exit(not eval(sys.argv[2]))' "$quota" "$2" 2>/dev/null
+    then echo "ok   $1"; else echo "FAIL $1: $(cat "$quota" 2>&1)"; fails=$((fails+1)); fi
+}
+rm -rf "$tmp/state"
+as_atdt >/dev/null
+[ ! -e "$quota" ] && echo "ok   utan veckofönster skrivs ingen fil" || { echo "FAIL fil utan veckofönster"; fails=$((fails+1)); }
+week 62.5 302400; as_atdt >/dev/null
+has "filen bär veckan" 'q["seven_day"]["used_percentage"] == 62.5 and q["seven_day"]["resets_at"] > time.time()'
+has "filen bär femtimmarsfönstret" 'q["five_hour"] == {"used_percentage": 99, "resets_at": 1}'
+has "filen bär konto och tid" 'q["account"] == "atdt" and abs(q["at"] - time.time()) < 60'
+json='{"model":{"display_name":"Opus"},"rate_limits":{"seven_day":{"used_percentage":7,"resets_at":9999999999}}}'; as_atdt >/dev/null
+has "utan femtimmarsfönster blir det null" 'q["five_hour"] is None and q["seven_day"]["used_percentage"] == 7'
+[ "$(ls "$tmp/state/quota" | wc -l | tr -d ' ')" = 1 ] && echo "ok   inga temporära filer kvar" || { echo "FAIL temporära filer kvar"; fails=$((fails+1)); }
+touch "$tmp/blocked"; week 40 302400
+out="$(run TMUX= CLAUDE_GUARD_STATE_DIR="$tmp/blocked" 2>&1)"
+check "oskrivbar cache stör inte raden" "$out" "pace 80%" "blocked"
 
 [ "$fails" -eq 0 ] && echo "alla ok" || { echo "$fails fel"; exit 1; }
