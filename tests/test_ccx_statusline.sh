@@ -78,6 +78,8 @@ has "filen bär konto och tid" 'q["account"] == "atdt" and abs(q["at"] - time.ti
 json='{"model":{"display_name":"Opus"},"rate_limits":{"seven_day":{"used_percentage":7,"resets_at":9999999999}}}'; as_atdt >/dev/null
 has "utan femtimmarsfönster blir det null" 'q["five_hour"] is None and q["seven_day"]["used_percentage"] == 7'
 [ "$(ls "$tmp/state/quota" | wc -l | tr -d ' ')" = 1 ] && echo "ok   inga temporära filer kvar" || { echo "FAIL temporära filer kvar"; fails=$((fails+1)); }
+modes="$(python3 -c 'import os,sys; print(*(oct(os.stat(p).st_mode & 0o777)[2:] for p in sys.argv[1:]))' "$tmp/state" "$tmp/state/quota" "$quota")"
+check "bara ägaren kan läsa katalogerna och filen" "$modes" "700 700 600" ""
 touch "$tmp/blocked"; week 40 302400
 out="$(run TMUX= CLAUDE_GUARD_STATE_DIR="$tmp/blocked" 2>&1)"
 check "oskrivbar cache stör inte raden" "$out" "pace 80%" "blocked"

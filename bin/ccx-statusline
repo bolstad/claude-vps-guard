@@ -74,7 +74,7 @@ save_quota() {
     local week five
     week="$(window seven_day)"; five="$(window five_hour)"
     [ -n "$week" ] || return 0
-    mkdir -p "$dir" && tmp="$(mktemp "$dir/.$acct.XXXXXX")" || return 0
+    guard_state_dir && (umask 077; mkdir -p "$dir") && tmp="$(mktemp "$dir/.$acct.XXXXXX")" || return 0
     printf '{"account": "%s", "at": %s, "five_hour": %s, "seven_day": %s}\n' \
         "$acct" "$(date +%s)" "${five:-null}" "$week" > "$tmp" && mv -f "$tmp" "$dir/$acct.json" || rm -f "$tmp"
 }

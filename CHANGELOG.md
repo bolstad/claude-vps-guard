@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.16.1] - 2026-12-27
+
+### Security
+
+- When the state directory did not exist yet, the quota file of 1.16.0 created it readable by other
+  users on the machine. It is now created for the owner only, as everywhere else.
+
 ## [1.16.0] - 2026-12-27
 
 ### Added
