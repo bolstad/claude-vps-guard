@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.16.2] - 2026-12-27
+
+### Fixed
+
+- With several sessions on one account, an idle one overwrote the quota file with the figures of its
+  last response. A lower figure for the same week, or one from an earlier week, is now ignored.
+
 ## [1.16.1] - 2026-12-27
 
 ### Security

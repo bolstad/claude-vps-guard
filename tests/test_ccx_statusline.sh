@@ -78,6 +78,16 @@ has "filen bär konto och tid" 'q["account"] == "atdt" and abs(q["at"] - time.ti
 json='{"model":{"display_name":"Opus"},"rate_limits":{"seven_day":{"used_percentage":7,"resets_at":9999999999}}}'; as_atdt >/dev/null
 has "utan femtimmarsfönster blir det null" 'q["five_hour"] is None and q["seven_day"]["used_percentage"] == 7'
 [ "$(ls "$tmp/state/quota" | wc -l | tr -d ' ')" = 1 ] && echo "ok   inga temporära filer kvar" || { echo "FAIL temporära filer kvar"; fails=$((fails+1)); }
+# Several sessions share an account, and an idle one redraws with old figures.
+q_json() { json='{"model":{"display_name":"Opus"},"rate_limits":{"seven_day":{"used_percentage":'"$1"',"resets_at":'"$2"'}}}'; as_atdt >/dev/null; }
+rm -f "$quota"; q_json 95 9999990000; q_json 93.5 9999990000
+has "en vilande session sänker inte kvoten" 'q["seven_day"]["used_percentage"] == 95'
+q_json 99 9999980000
+has "förra veckans siffror skrivs inte över den nya" 'q["seven_day"]["used_percentage"] == 95'
+q_json 95.5 9999990000
+has "högre förbrukning skrivs" 'q["seven_day"]["used_percentage"] == 95.5'
+q_json 2 9999999999
+has "en ny vecka börjar om" 'q["seven_day"]["used_percentage"] == 2'
 modes="$(python3 -c 'import os,sys; print(*(oct(os.stat(p).st_mode & 0o777)[2:] for p in sys.argv[1:]))' "$tmp/state" "$tmp/state/quota" "$quota")"
 check "bara ägaren kan läsa katalogerna och filen" "$modes" "700 700 600" ""
 touch "$tmp/blocked"; week 40 302400

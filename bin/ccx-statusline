@@ -74,6 +74,12 @@ save_quota() {
     local week five
     week="$(window seven_day)"; five="$(window five_hour)"
     [ -n "$week" ] || return 0
+    # Sessions on one account share the file, and an idle one redraws with the
+    # figures of its last response. Quota only grows within a window, so a lower
+    # figure, or an earlier window, is an old one.
+    printf '%s\n%s\n' "$(cat "$dir/$acct.json" 2>/dev/null)" "$week" | LC_ALL=C awk '
+        { sub(/.*"seven_day": */, ""); gsub(/[^0-9.,]/, ""); split($0, n, ","); used[NR] = n[1] + 0; reset[NR] = n[2] + 0 }
+        END { exit reset[2] < reset[1] || (reset[2] == reset[1] && used[2] < used[1]) }' || return 0
     guard_state_dir && (umask 077; mkdir -p "$dir") && tmp="$(mktemp "$dir/.$acct.XXXXXX")" || return 0
     printf '{"account": "%s", "at": %s, "five_hour": %s, "seven_day": %s}\n' \
         "$acct" "$(date +%s)" "${five:-null}" "$week" > "$tmp" && mv -f "$tmp" "$dir/$acct.json" || rm -f "$tmp"
